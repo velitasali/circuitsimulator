@@ -9,9 +9,13 @@ import cs_ui
 /* Property inspector body. Rows come from CircuitCanvas.propGroups JSON. */
 Rectangle {
     id: root
-    implicitWidth: mainCol.implicitWidth + 24
-    implicitHeight: mainCol.implicitHeight + 24
-    color: appTheme.window
+    property bool compact: false
+    readonly property int outerMargin: compact ? 4 : 12
+    readonly property int cardPadding: compact ? 10 : 14
+
+    implicitWidth: mainCol.implicitWidth + outerMargin * 2
+    implicitHeight: mainCol.implicitHeight + outerMargin * 2
+    color: compact ? "transparent" : appTheme.window
 
     SystemPalette { id: appTheme }
     readonly property SystemPalette appTheme: appTheme
@@ -118,7 +122,7 @@ Rectangle {
     component FieldLabel: AppText {
         color: root.appTheme.windowText
         verticalAlignment: Text.AlignVCenter
-        Layout.preferredWidth: 140
+        Layout.preferredWidth: root.compact ? Math.min(120, Math.max(72, Math.round(root.width * 0.36))) : 140
         elide: Text.ElideRight
     }
 
@@ -150,8 +154,8 @@ Rectangle {
     ColumnLayout {
         id: mainCol
         anchors.fill: parent
-        anchors.margins: 12
-        spacing: 10
+        anchors.margins: root.outerMargin
+        spacing: root.compact ? 8 : 10
 
         RowLayout {
             Layout.fillWidth: true
@@ -218,7 +222,8 @@ Rectangle {
                 id: labelField
                 text: root.currentLabel
                 Layout.fillWidth: true
-                Layout.preferredWidth: 200
+                Layout.minimumWidth: root.compact ? 60 : 0
+                Layout.preferredWidth: root.compact ? 100 : 200
                 onEditingFinished: {
                     if (text !== root.currentLabel) {
                         if (root.itemUid.length > 0) {
@@ -285,8 +290,8 @@ Rectangle {
             visible: root.hasVisibleRows
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignTop
-            implicitWidth: groupCol.implicitWidth + 28
-            implicitHeight: groupCol.implicitHeight + 28
+            implicitWidth: groupCol.implicitWidth + root.cardPadding * 2
+            implicitHeight: groupCol.implicitHeight + root.cardPadding * 2
             radius: 12
             color: appTheme.base
             border.color: appTheme.mid
@@ -294,10 +299,10 @@ Rectangle {
 
             ColumnLayout {
                 id: groupCol
-                x: 14
-                y: 14
-                width: parent.width - 28
-                spacing: 10
+                x: root.cardPadding
+                y: root.cardPadding
+                width: parent.width - root.cardPadding * 2
+                spacing: root.compact ? 8 : 10
 
                 component PropRow: ColumnLayout {
                     id: rowItem
@@ -430,7 +435,8 @@ Rectangle {
         AppComboBox {
             id: enumBox
             Layout.fillWidth: true
-            Layout.preferredWidth: 200
+            Layout.minimumWidth: root.compact ? 60 : 0
+            Layout.preferredWidth: root.compact ? 100 : 200
             model: (enumRow.row && enumRow.row.options) ? enumRow.row.options : []
             currentIndex: {
                 if (!enumRow.row || !enumRow.row.rawOptions) return 0
@@ -470,7 +476,8 @@ Rectangle {
             id: strField
             text: strRow.row ? strRow.row.text : ""
             Layout.fillWidth: true
-            Layout.preferredWidth: 200
+            Layout.minimumWidth: root.compact ? 60 : 0
+            Layout.preferredWidth: root.compact ? 100 : 200
             onEditingFinished: {
                 if (strRow.row && strField.text !== strRow.row.text) {
                     if (root.itemUid.length > 0) {
@@ -506,7 +513,10 @@ Rectangle {
             id: numField
             text: numRow.row ? (numRow.row.text || "") : ""
             Layout.fillWidth: true
-            Layout.preferredWidth: (numRow.row && numRow.row.unit && numRow.row.unit.length > 0) ? 160 : 200
+            Layout.minimumWidth: root.compact ? 56 : 0
+            Layout.preferredWidth: root.compact
+                ? 80
+                : ((numRow.row && numRow.row.unit && numRow.row.unit.length > 0) ? 160 : 200)
             onEditingFinished: {
                 if (numRow.row && numField.text !== numRow.row.text) {
                     var val = numField.text.trim()

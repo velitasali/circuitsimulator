@@ -4035,3 +4035,48 @@ fn phase6_led_bar_segment31_threshold_rgb_overload_and_lamp_bucket() {
     );
     c_lamp.power_off();
 }
+
+#[test]
+fn single_selected_uid_and_auto_open_guard() {
+    let mut c = ready();
+    assert_eq!(c.single_selected_item_uid(), None);
+    assert!(!c.can_auto_open_properties());
+
+    // Click first resistor: single selection is tracked immediately, while
+    // auto-open stays gated off until the press/drag finishes.
+    let a = item_of(&c, Point::zero());
+    c.mouse_press(BUTTON_LEFT, a.x, a.y, 0);
+    assert!(c.single_selected_item_uid().is_some());
+    assert!(
+        !c.can_auto_open_properties(),
+        "Auto-open must stay gated off while dragging/pressing"
+    );
+    c.mouse_release(BUTTON_LEFT, a.x, a.y, 0);
+    let uid1 = c
+        .single_selected_item_uid()
+        .expect("Single selected resistor must report its UID")
+        .to_string();
+    assert!(c.can_auto_open_properties());
+
+    // Shift-clicking second resistor clears single-selection UID (multi-select).
+    let b = item_of(&c, Point::new(80.0, 0.0));
+    c.mouse_press(BUTTON_LEFT, b.x, b.y, MOD_SHIFT);
+    c.mouse_release(BUTTON_LEFT, b.x, b.y, MOD_SHIFT);
+    assert_eq!(c.single_selected_item_uid(), None);
+    assert!(!c.can_auto_open_properties());
+
+    // Clearing selection and selecting first resistor again restores it, even if panned off-screen.
+    let empty = item_of(&c, Point::new(0.0, 120.0));
+    c.mouse_press(BUTTON_LEFT, empty.x, empty.y, 0);
+    c.mouse_release(BUTTON_LEFT, empty.x, empty.y, 0);
+    let a2 = item_of(&c, Point::zero());
+    c.mouse_press(BUTTON_LEFT, a2.x, a2.y, 0);
+    c.mouse_release(BUTTON_LEFT, a2.x, a2.y, 0);
+    assert_eq!(c.single_selected_item_uid(), Some(uid1.as_str()));
+    c.set_center(1200.0, 900.0);
+    assert_eq!(
+        c.single_selected_item_uid(),
+        Some(uid1.as_str()),
+        "Docked properties inspector should keep showing the selected item even when scrolled off-screen"
+    );
+}

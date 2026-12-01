@@ -127,6 +127,7 @@ pub struct CircuitCanvas {
     pub(crate) disk_prompt_kind: String,
     pub(crate) disk_prompt_reason: String,
     pub(crate) disk_prompt_visible: bool,
+    pub(crate) selected_single_uid: String,
 }
 
 impl Default for CircuitCanvas {
@@ -230,6 +231,7 @@ impl Default for CircuitCanvas {
             disk_prompt_kind: String::new(),
             disk_prompt_reason: String::new(),
             disk_prompt_visible: false,
+            selected_single_uid: String::new(),
         };
         s.apply_palette();
         s
@@ -500,8 +502,17 @@ impl CircuitCanvas {
         }
     }
 
+    fn sync_selected_single_uid(&mut self) {
+        let next_uid = self.inner.single_selected_item_uid().unwrap_or("");
+        if next_uid != self.selected_single_uid {
+            self.selected_single_uid = next_uid.to_string();
+            self.selected_single_uid_changed();
+        }
+    }
+
     fn apply(&mut self, mut c: Change) {
         self.flush_sim_logs();
+        self.sync_selected_single_uid();
         if c.zoom {
             self.zoom_changed();
         }
@@ -833,6 +844,11 @@ impl CircuitCanvas {
     );
     qproperty!("banding", Read = banding, Notify = band_changed);
     qproperty!("bandRect", Read = band_rect, Notify = band_changed);
+    qproperty!(
+        "selectedSingleItemUid",
+        Read = selected_single_item_uid,
+        Notify = selected_single_uid_changed
+    );
     qproperty!("items", Read = items, Notify = items_changed);
     qproperty!("wires", Read = wires, Notify = wires_changed);
     qproperty!("simRunning", Read = sim_running, Notify = sim_changed);
@@ -1494,6 +1510,8 @@ impl CircuitCanvas {
     #[qsignal]
     fn band_changed(&mut self);
     #[qsignal]
+    fn selected_single_uid_changed(&mut self);
+    #[qsignal]
     fn items_changed(&mut self);
     #[qsignal]
     fn wires_changed(&mut self);
@@ -1802,6 +1820,10 @@ impl CircuitCanvas {
 
     fn band_rect(&self) -> Value {
         repaint::rect_json(self.inner.band_item_rect())
+    }
+
+    fn selected_single_item_uid(&self) -> String {
+        self.selected_single_uid.clone()
     }
 
     fn hovered_pin_id(&self) -> String {
@@ -4017,6 +4039,11 @@ impl CircuitCanvas {
     fn flip_v(&mut self) {
         let c = self.inner.flip_v();
         self.apply(c);
+    }
+
+    #[qslot]
+    fn can_auto_open_properties(&self) -> bool {
+        self.inner.can_auto_open_properties()
     }
 
     #[qslot]

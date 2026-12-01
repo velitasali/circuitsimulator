@@ -1004,6 +1004,19 @@ impl CircuitPanel {
     }
 
     #[qslot]
+    fn set_floating_content_height(&mut self, panel_id: String, height: f64) {
+        let Some(panel) = PanelId::parse(&panel_id) else {
+            return;
+        };
+        if self
+            .overlays
+            .set_floating_content_height(panel, height.ceil() as i32)
+        {
+            self.overlay_layout_changed();
+        }
+    }
+
+    #[qslot]
     fn centered_overlay_x(&self, width: f64) -> f64 {
         self.overlays.centered_x(width.round() as i32) as f64
     }
@@ -1214,6 +1227,31 @@ impl CircuitPanel {
     #[qslot]
     fn hide_editor(&mut self) {
         if self.overlays.hide_if_floating(PanelId::Editor) {
+            self.overlay_layout_changed();
+        }
+    }
+
+    #[qslot]
+    fn show_properties(&mut self) {
+        self.open_panel("properties".into());
+    }
+
+    /// Opens the Properties overlay automatically when undocked (hover mode).
+    /// Does not expand a docked panel that the user explicitly collapsed.
+    #[qslot]
+    fn auto_open_properties(&mut self) {
+        if self.overlays.is_pinned(PanelId::Properties) {
+            return;
+        }
+        let (layout_changed, _) = self.overlays.open_temporary(PanelId::Properties);
+        if layout_changed {
+            self.overlay_layout_changed();
+        }
+    }
+
+    #[qslot]
+    fn hide_properties(&mut self) {
+        if self.overlays.hide_if_floating(PanelId::Properties) {
             self.overlay_layout_changed();
         }
     }

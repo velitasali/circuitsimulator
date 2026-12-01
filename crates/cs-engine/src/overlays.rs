@@ -78,15 +78,17 @@ impl Corner {
 pub enum PanelId {
     Components,
     Files,
+    Properties,
     Editor,
     SimLog,
     CompLog,
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 5] = [
+    pub const ALL: [PanelId; 6] = [
         PanelId::Components,
         PanelId::Files,
+        PanelId::Properties,
         PanelId::Editor,
         PanelId::SimLog,
         PanelId::CompLog,
@@ -96,6 +98,7 @@ impl PanelId {
         match self {
             Self::Components => "components",
             Self::Files => "files",
+            Self::Properties => "properties",
             Self::Editor => "editor",
             Self::SimLog => "simLog",
             Self::CompLog => "compLog",
@@ -106,6 +109,7 @@ impl PanelId {
         match s {
             "components" => Some(Self::Components),
             "files" => Some(Self::Files),
+            "properties" => Some(Self::Properties),
             "editor" | "editorPanel" => Some(Self::Editor),
             "simLog" => Some(Self::SimLog),
             "compLog" => Some(Self::CompLog),
@@ -116,6 +120,7 @@ impl PanelId {
     pub fn default_corner(self) -> Corner {
         match self {
             Self::Components | Self::Files => Corner::Tl,
+            Self::Properties => Corner::Bl,
             Self::Editor => Corner::Tr,
             Self::SimLog | Self::CompLog => Corner::Br,
         }
@@ -123,7 +128,7 @@ impl PanelId {
 
     pub fn default_pinned(self) -> bool {
         match self {
-            Self::Components | Self::Files => false,
+            Self::Components | Self::Files | Self::Properties => false,
             Self::Editor | Self::SimLog | Self::CompLog => true,
         }
     }
@@ -131,6 +136,7 @@ impl PanelId {
     pub fn default_width(self) -> i32 {
         match self {
             Self::Components | Self::Files => DEFAULT_LEFT_WIDTH,
+            Self::Properties => 360,
             Self::Editor => 380,
             Self::SimLog | Self::CompLog => 340,
         }
@@ -179,7 +185,7 @@ impl Default for OverlayLayoutConfig {
         }
         let mut order = BTreeMap::new();
         order.insert("tl".into(), vec!["components".into(), "files".into()]);
-        order.insert("bl".into(), Vec::new());
+        order.insert("bl".into(), vec!["properties".into()]);
         order.insert("tr".into(), vec!["editor".into()]);
         order.insert("br".into(), vec!["simLog".into(), "compLog".into()]);
         let mut active_pinned = BTreeMap::new();
@@ -333,6 +339,7 @@ pub struct Overlays {
     left_width: i32,
     right_width: i32,
     floating_widths: BTreeMap<PanelId, i32>,
+    floating_content_heights: BTreeMap<PanelId, i32>,
     left_split: f64,
     right_split: f64,
     last_interacted: Option<PanelId>,
@@ -356,7 +363,7 @@ impl Overlays {
         clean.clamp();
 
         let mut corner_panels: [Vec<PanelId>; 4] = Default::default();
-        let mut placed: [bool; 5] = [false; 5];
+        let mut placed: [bool; 6] = [false; 6];
 
         // First place panels according to persisted per-corner order.
         for c in Corner::ALL {
@@ -452,6 +459,7 @@ impl Overlays {
             left_width: clean.left_width,
             right_width: clean.right_width,
             floating_widths,
+            floating_content_heights: BTreeMap::new(),
             left_split: clean.left_split,
             right_split: clean.right_split,
             last_interacted: None,
@@ -514,6 +522,7 @@ impl Overlays {
         let info_w = self.info_w;
         let info_h = self.info_h;
         let info_shown = self.info_shown;
+        let floating_content_heights = self.floating_content_heights.clone();
 
         *self = Self::from_config(cfg);
         self.view_w = view_w;
@@ -525,6 +534,7 @@ impl Overlays {
         self.info_w = info_w;
         self.info_h = info_h;
         self.info_shown = info_shown;
+        self.floating_content_heights = floating_content_heights;
         self.relayout();
     }
 
@@ -634,6 +644,29 @@ impl Overlays {
         self.info_h = h;
         self.relayout();
         true
+    }
+
+    /// Sets a dynamic content height (logical px) used when `panel` is shown as
+    /// an undocked floating overlay. Passing `<= 0` restores the fixed corner
+    /// default height.
+    pub fn set_floating_content_height(&mut self, panel: PanelId, height: i32) -> bool {
+        let next = if height > 0 { Some(height) } else { None };
+        if self.floating_content_heights.get(&panel).copied() == next {
+            return false;
+        }
+        match next {
+            Some(h) => {
+                self.floating_content_heights.insert(panel, h);
+            }
+            None => {
+                self.floating_content_heights.remove(&panel);
+            }
+        }
+        if self.floating_panel == Some(panel) && !self.is_pinned(panel) {
+            self.relayout();
+            return true;
+        }
+        false
     }
 
     /// Horizontal X coordinate that centers an overlay of `width` in the
@@ -1095,9 +1128,10 @@ fn panel_index(p: PanelId) -> usize {
     match p {
         PanelId::Components => 0,
         PanelId::Files => 1,
-        PanelId::Editor => 2,
-        PanelId::SimLog => 3,
-        PanelId::CompLog => 4,
+        PanelId::Properties => 2,
+        PanelId::Editor => 3,
+        PanelId::SimLog => 4,
+        PanelId::CompLog => 5,
     }
 }
 
@@ -1522,7 +1556,15 @@ fn layout(s: &Overlays) -> OverlaySnapshot {
         if !s.is_pinned(fp) && avail_h > 0 {
             let corner = s.corner_of(fp);
             let pref_w = s.floating_width(fp);
-            let fh = if corner.is_top() {
+            let fh = if let Some(&content_h) = s.floating_content_heights.get(&fp) {
+                let max_h = if corner.is_top() {
+                    avail_h
+                } else {
+                    ((avail_h as f64 * 0.72).round() as i32).clamp(240.min(avail_h), avail_h)
+                };
+                let min_h = 120.min(max_h);
+                content_h.clamp(min_h, max_h)
+            } else if corner.is_top() {
                 avail_h
             } else {
                 ((avail_h as f64 * 0.55).round() as i32).clamp(240.min(avail_h), avail_h)
@@ -1725,15 +1767,18 @@ mod tests {
 
         assert_eq!(o.corner_of(PanelId::Components), Corner::Tl);
         assert_eq!(o.corner_of(PanelId::Files), Corner::Tl);
+        assert_eq!(o.corner_of(PanelId::Properties), Corner::Bl);
         assert_eq!(o.corner_of(PanelId::Editor), Corner::Tr);
         assert_eq!(o.corner_of(PanelId::SimLog), Corner::Br);
         assert_eq!(o.corner_of(PanelId::CompLog), Corner::Br);
 
-        // Components and Files start in hover mode on TL.
+        // Components and Files start in hover mode on TL; Properties starts in hover mode on BL.
         assert!(!o.is_pinned(PanelId::Components));
         assert!(!o.is_pinned(PanelId::Files));
+        assert!(!o.is_pinned(PanelId::Properties));
         assert!(!snap.panels[&PanelId::Components].visible);
         assert!(!snap.panels[&PanelId::Files].visible);
+        assert!(!snap.panels[&PanelId::Properties].visible);
 
         // Editor (TR) and SimLog + CompLog (BR) start always visible, sharing the right column.
         assert!(o.is_pinned(PanelId::Editor));
@@ -1754,6 +1799,13 @@ mod tests {
         assert_eq!(tl.hover_rect.h, strip_height(2));
         assert_eq!(snap.panels[&PanelId::Components].button.w, BTN_SIZE);
         assert_eq!(snap.panels[&PanelId::Files].button.w, BTN_SIZE);
+
+        let bl = &snap.corners[Corner::Bl.index()];
+        assert_eq!(bl.rect.x, OVERLAY_MARGIN);
+        assert_eq!(bl.rect.y + bl.rect.h, 800 - OVERLAY_MARGIN);
+        assert_eq!(bl.pinned_rect.h, 0);
+        assert_eq!(bl.hover_rect.h, strip_height(1));
+        assert_eq!(snap.panels[&PanelId::Properties].button.w, BTN_SIZE);
 
         let right_x = 1200 - OVERLAY_MARGIN - DEFAULT_RIGHT_WIDTH - PANEL_GAP - STRIP_W;
         let tr = &snap.corners[Corner::Tr.index()];
@@ -2168,5 +2220,44 @@ mod tests {
             o.move_panel_to_corner(p, Corner::Tr);
         }
         assert_eq!(o.centered_x(400), o.snapshot().toolbar.x);
+    }
+
+    #[test]
+    fn floating_content_height_fits_clamps_and_ignores_docked_mode() {
+        let mut o = sized();
+        let avail_h = 800 - 2 * OVERLAY_MARGIN;
+
+        // Setting height while closed stores it without triggering relayout.
+        assert!(!o.set_floating_content_height(PanelId::Properties, 200));
+
+        // Opening Properties in BL uses the stored dynamic height anchored to bottom.
+        let (changed, _) = o.open_temporary(PanelId::Properties);
+        assert!(changed);
+        let p = &o.snapshot().panels[&PanelId::Properties];
+        assert!(p.visible && p.floating);
+        assert_eq!(p.rect.h, 200);
+        assert_eq!(p.rect.y + p.rect.h, 800 - OVERLAY_MARGIN);
+        assert_eq!(p.resize.h, 200);
+
+        // Growing while visible updates height immediately; huge values clamp to 72% cap.
+        assert!(o.set_floating_content_height(PanelId::Properties, 9999));
+        let max_bl = ((avail_h as f64 * 0.72).round() as i32).clamp(240, avail_h);
+        assert_eq!(o.snapshot().panels[&PanelId::Properties].rect.h, max_bl);
+
+        // Very small values clamp to 120px minimum.
+        assert!(o.set_floating_content_height(PanelId::Properties, 40));
+        assert_eq!(o.snapshot().panels[&PanelId::Properties].rect.h, 120);
+
+        // Moving to a top corner anchors to top_min with dynamic height.
+        o.move_panel_to_corner(PanelId::Properties, Corner::Tl);
+        o.open_temporary(PanelId::Properties);
+        assert!(o.set_floating_content_height(PanelId::Properties, 260));
+        let p_top = &o.snapshot().panels[&PanelId::Properties];
+        assert_eq!(p_top.rect.y, OVERLAY_MARGIN);
+        assert_eq!(p_top.rect.h, 260);
+
+        // Docking ignores floating_content_heights and fills available height.
+        assert!(o.set_panel_pinned(PanelId::Properties, true));
+        assert_eq!(o.snapshot().panels[&PanelId::Properties].rect.h, avail_h);
     }
 }

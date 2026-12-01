@@ -96,11 +96,24 @@ Item {
         }
         preventStealing: true
 
+        property real pressX: 0
+        property real pressY: 0
+        property string pressSingleUid: ""
+
         onPressed: (ev) => {
             root.forceActiveFocus()
-            CircuitPanel.dismissFloating()
+            pressX = ev.x
+            pressY = ev.y
+            pressSingleUid = CircuitCanvas.selectedSingleItemUid
             const wasLinking = CircuitCanvas.linkingFrom.length > 0
             CircuitCanvas.mousePress(ev.button, ev.x, ev.y, ev.modifiers)
+            const keepPropsFloating = ev.button === Qt.LeftButton
+                && !wasLinking
+                && CircuitCanvas.selectedSingleItemUid.length > 0
+                && CircuitPanel.overlayRects
+                && CircuitPanel.overlayRects.floatingPanel === "properties"
+            if (!keepPropsFloating)
+                CircuitPanel.dismissFloating()
             if (wasLinking)
                 return
             if (ev.button === Qt.RightButton) {
@@ -118,10 +131,23 @@ Item {
         }
         onEntered: CircuitCanvas.mouseMove(mouse.mouseX, mouse.mouseY, 0, 0)
         onPositionChanged: (ev) => CircuitCanvas.mouseMove(ev.x, ev.y, ev.buttons, ev.modifiers)
-        onReleased: (ev) => CircuitCanvas.mouseRelease(ev.button, ev.x, ev.y, ev.modifiers)
+        onReleased: (ev) => {
+            const wasBanding = CircuitCanvas.banding
+            CircuitCanvas.mouseRelease(ev.button, ev.x, ev.y, ev.modifiers)
+            if (ev.button === Qt.LeftButton
+                && !wasBanding
+                && CircuitCanvas.canAutoOpenProperties()
+                && CircuitCanvas.selectedSingleItemUid !== pressSingleUid
+                && Math.hypot(ev.x - pressX, ev.y - pressY) < 4) {
+                CircuitPanel.autoOpenProperties()
+            }
+        }
         onCanceled: CircuitCanvas.mouseCancel()
         onExited: CircuitCanvas.mouseCancel()
-        onDoubleClicked: (ev) => CircuitCanvas.mouseDoubleClick(ev.button, ev.x, ev.y, ev.modifiers)
+        onDoubleClicked: (ev) => {
+            CircuitPanel.hideProperties()
+            CircuitCanvas.mouseDoubleClick(ev.button, ev.x, ev.y, ev.modifiers)
+        }
     }
 
     Connections {

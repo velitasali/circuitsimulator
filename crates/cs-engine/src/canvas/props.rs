@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 
 use crate::canvas::drag::Drag;
 use crate::canvas::events::{Change, CursorKind};
-use crate::canvas::scene::Part;
+use crate::canvas::scene::{Item, Part};
 use crate::canvas::{Canvas, LinkMode, Rect};
 use crate::components::ComponentChange;
 use crate::{settings, subcircuit};
 
-fn item_monitor_names(it: &crate::canvas::scene::Item) -> Vec<String> {
+fn item_monitor_names(it: &Item) -> Vec<String> {
     match &it.kind {
         Part::Mcu(mcu) => {
             let list = mcu.mcu.device.trans_module_names();
@@ -827,5 +827,36 @@ impl Canvas {
         }
         self.viewport
             .map_rect_from_circuit(self.band_rect.normalized())
+    }
+
+    /// UID of the single selected non-node component (when no wires are
+    /// selected), regardless of drag or viewport state.
+    pub fn single_selected_item_uid(&self) -> Option<&str> {
+        if self.scene.wires().iter().any(|w| w.selected) {
+            return None;
+        }
+        let mut selected: Option<&str> = None;
+        for item in self.scene.items() {
+            if !item.selected {
+                continue;
+            }
+            if item.is_node() || selected.is_some() {
+                return None;
+            }
+            selected = Some(item.id.as_str());
+        }
+        selected
+    }
+
+    /// Returns `true` when the canvas is idle (no active drag, rubber-band,
+    /// wire drawing, linking, or board-layout editing) and a single non-node
+    /// component is selected.
+    pub fn can_auto_open_properties(&self) -> bool {
+        !self.banding
+            && !self.scene.drawing()
+            && self.link_mode.is_none()
+            && self.board_layout.is_none()
+            && matches!(self.drag, Drag::None)
+            && self.single_selected_item_uid().is_some()
     }
 }

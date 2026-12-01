@@ -79,6 +79,7 @@ Item {
     function panelIcon( id: string ): string {
         if ( id === "components" ) return "developer_board"
         if ( id === "files" ) return "folder_open"
+        if ( id === "properties" ) return "tune"
         if ( id === "editor" ) return "code"
         if ( id === "simLog" ) return "terminal"
         if ( id === "compLog" ) return "bug_report"
@@ -89,6 +90,7 @@ Item {
         var _tick = App.i18nTick
         if ( id === "components" ) return I18n.tr( "Components" )
         if ( id === "files" ) return I18n.tr( "Files" )
+        if ( id === "properties" ) return I18n.tr( "Properties" )
         if ( id === "editor" ) return I18n.tr( "Editor" )
         if ( id === "simLog" ) return I18n.tr( "Simulator Messages" )
         if ( id === "compLog" ) return I18n.tr( "Compiler Messages" )
@@ -112,6 +114,8 @@ Item {
 
     function floatingInputFocused(): bool {
         if ( root.floatingPanelId === "components" && componentSearch.activeFocus )
+            return true
+        if ( root.floatingPanelId === "properties" && propsFocusScope.activeFocus )
             return true
         if ( root.floatingPanelId === "editor" && EditorPanel.focused )
             return true
@@ -549,6 +553,219 @@ Item {
         }
     }
 
+    // ---- Component Properties overlay ------------------------------------
+    OverlayShell {
+        id: propsOverlay
+        objectName: "propertiesPanel"
+        panelId: "properties"
+
+        // Per-selection high-water height so switching to a shorter tab or
+        // toggling Info on the same component never shifts top controls away
+        // from the pointer. Resets when switching components, resizing, or
+        // closing/reopening the overlay.
+        property string heldHeightUid: "__reset__"
+        property int heldFloatingHeight: 0
+        property bool heightPublishQueued: false
+
+        readonly property int naturalBodyHeight: CircuitCanvas.selectedSingleItemUid.length > 0
+            ? Math.ceil( propInspector.implicitHeight )
+            : 120
+        readonly property int naturalOverlayHeight: propsOverlay.contentMargin * 2
+            + Math.ceil( propsHeaderRow.implicitHeight )
+            + 4
+            + propsOverlay.naturalBodyHeight
+
+        function publishFloatingHeight(): void {
+            propsOverlay.heightPublishQueued = false
+            var uid = CircuitCanvas.selectedSingleItemUid
+            if ( uid.length > 0 && propsFlick.width <= 0 )
+                return
+            var h = propsOverlay.naturalOverlayHeight
+            if ( h <= 0 )
+                return
+            if ( uid !== propsOverlay.heldHeightUid ) {
+                propsOverlay.heldHeightUid = uid
+                propsOverlay.heldFloatingHeight = h
+            } else if ( h > propsOverlay.heldFloatingHeight ) {
+                propsOverlay.heldFloatingHeight = h
+            }
+            CircuitPanel.setFloatingContentHeight( "properties", propsOverlay.heldFloatingHeight )
+        }
+
+        function queueHeightPublish( resetHold: bool ): void {
+            if ( resetHold ) {
+                propsOverlay.heldHeightUid = "__reset__"
+                propsOverlay.heldFloatingHeight = 0
+            }
+            if ( !propsOverlay.heightPublishQueued ) {
+                propsOverlay.heightPublishQueued = true
+                Qt.callLater( propsOverlay.publishFloatingHeight )
+            }
+        }
+
+        Component.onCompleted: propsOverlay.queueHeightPublish( true )
+        onNaturalOverlayHeightChanged: propsOverlay.queueHeightPublish( false )
+        onShownChanged: {
+            if ( propsOverlay.shown ) {
+                propsOverlay.queueHeightPublish( true )
+            } else {
+                propsOverlay.heldHeightUid = "__reset__"
+                propsOverlay.heldFloatingHeight = 0
+            }
+        }
+        onWidthChanged: {
+            if ( propsOverlay.shown && propsOverlay.width > 0 )
+                propsOverlay.queueHeightPublish( true )
+        }
+
+        FocusScope {
+            id: propsFocusScope
+            anchors.fill: parent
+            onActiveFocusChanged: {
+                if ( activeFocus && propsOverlay.info.floating === true )
+                    CircuitPanel.promoteFloating( "properties" )
+                else if ( !activeFocus )
+                    root.scheduleHoverClose()
+            }
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 4
+
+                RowLayout {
+                    id: propsHeaderRow
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 4
+                    Layout.rightMargin: 2
+                    spacing: 6
+
+                    AppIcon {
+                        icon: "tune"
+                        size: 16
+                        color: appTheme.windowText
+                        opacity: 0.8
+                    }
+                    AppText {
+                        text: I18n.tr( "Properties" )
+                        font.pixelSize: App.fontSmall
+                        font.bold: true
+                        color: appTheme.windowText
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    AppToolButton {
+                        id: propsPopoutBtn
+                        visible: CircuitCanvas.selectedSingleItemUid.length > 0
+                        Layout.preferredWidth: 22
+                        Layout.preferredHeight: 22
+                        padding: 0
+                        focusPolicy: Qt.NoFocus
+                        ToolTip.visible: propsPopoutBtn.hovered
+                        ToolTip.text: I18n.tr( "Open in Window" )
+                        onClicked: {
+                            var uid = CircuitCanvas.selectedSingleItemUid
+                            if ( uid.length > 0 ) {
+                                CircuitPanel.hideProperties()
+                                CircuitCanvas.openProperties( uid )
+                            }
+                        }
+                        contentItem: Item {
+                            implicitWidth: 16
+                            implicitHeight: 16
+                            AppIcon {
+                                anchors.centerIn: parent
+                                icon: "open_in_new"
+                                size: 15
+                                color: appTheme.windowText
+                            }
+                        }
+                    }
+                    AppToolButton {
+                        id: propsCloseBtn
+                        visible: propsOverlay.isFloatingNow
+                        Layout.preferredWidth: 22
+                        Layout.preferredHeight: 22
+                        padding: 0
+                        focusPolicy: Qt.NoFocus
+                        ToolTip.visible: propsCloseBtn.hovered
+                        ToolTip.text: I18n.tr( "Close" )
+                        onClicked: CircuitPanel.hideProperties()
+                        contentItem: Item {
+                            implicitWidth: 16
+                            implicitHeight: 16
+                            AppIcon {
+                                anchors.centerIn: parent
+                                icon: "close"
+                                size: 15
+                                color: appTheme.windowText
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    Flickable {
+                        id: propsFlick
+                        anchors.fill: parent
+                        visible: CircuitCanvas.selectedSingleItemUid.length > 0
+                        clip: true
+                        contentWidth: propsFlick.width
+                        contentHeight: propInspector.implicitHeight
+                        boundsBehavior: Flickable.StopAtBounds
+                        flickableDirection: Flickable.VerticalFlick
+                        ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
+
+                        PropDialog {
+                            id: propInspector
+                            width: propsFlick.width
+                            height: Math.max( propsFlick.height, propInspector.implicitHeight )
+                            compact: true
+                            itemUid: CircuitCanvas.selectedSingleItemUid
+                            onItemUidChanged: propsOverlay.queueHeightPublish( true )
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: CircuitCanvas.selectedSingleItemUid.length === 0
+                        radius: 10
+                        color: appTheme.base
+                        border.color: appTheme.mid
+                        border.width: 1
+
+                        Column {
+                            anchors.centerIn: parent
+                            width: parent.width - 32
+                            spacing: 8
+
+                            AppIcon {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                icon: "tune"
+                                size: 22
+                                color: appTheme.windowText
+                                opacity: 0.35
+                            }
+                            AppText {
+                                width: parent.width
+                                text: CircuitCanvas.hasItemSelection
+                                      ? I18n.tr( "Multiple components selected" )
+                                      : I18n.tr( "Select a component to edit its properties" )
+                                font.pixelSize: App.fontSmall
+                                color: appTheme.windowText
+                                opacity: 0.6
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ---- File Editor overlay ---------------------------------------------
     OverlayShell {
         id: editorOverlay
@@ -838,9 +1055,9 @@ Item {
         }
     }
 
-    // ---- 5 Persistent corner icon buttons (never recreated on layout updates)
+    // ---- 6 Persistent corner icon buttons (never recreated on layout updates)
     Repeater {
-        model: ["components", "files", "editor", "simLog", "compLog"]
+        model: ["components", "files", "properties", "editor", "simLog", "compLog"]
         delegate: Rectangle {
             id: cornerBtn
             required property string modelData
@@ -2017,6 +2234,10 @@ Item {
 
     Connections {
         target: CircuitCanvas
+        function onSelectedSingleUidChanged(): void {
+            if ( CircuitCanvas.selectedSingleItemUid.length === 0 )
+                CircuitPanel.hideProperties()
+        }
         function onZoomChanged(): void { CircuitPanel.setZoomPercent( CircuitCanvas.zoom ) }
         function onCoordsChanged(): void { CircuitPanel.setCoords( CircuitCanvas.cursorX, CircuitCanvas.cursorY ) }
         function onRootCircuitLoaded(): void {

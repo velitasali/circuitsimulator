@@ -14870,5 +14870,33 @@ Program değişkenlerini listelemek için taslağı derleyin; ELF dosyası gerek
         <source>[Breakpoint] </source>
         <translation>[Kesme Noktası] </translation>
     </message>
+    <message>
+        <source>Star on &amp;GitHub</source>
+        <translation>&amp;GitHub&apos;da Yıldızla</translation>
+    </message>
+    <message>
+        <source>Star on GitHub</source>
+        <translation>GitHub&apos;da Yıldızla</translation>
+    </message>
+    <message>
+        <source>GitHub:</source>
+        <translation>GitHub:</translation>
+    </message>
+    <message>
+        <source>Enjoying Circuit Simulator?</source>
+        <translation>Circuit Simulator&apos;ı beğendiniz mi?</translation>
+    </message>
+    <message>
+        <source>If this project has been helpful, consider starring it on GitHub to support development.</source>
+        <translation>Bu proje işinize yaradıysa, geliştirmeye destek olmak için GitHub&apos;da yıldız vermeyi düşünebilirsiniz.</translation>
+    </message>
+    <message>
+        <source>Don&apos;t ask again</source>
+        <translation>Tekrar sorma</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Sonra</translation>
+    </message>
 </context>
 </TS>

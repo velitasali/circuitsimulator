@@ -48,6 +48,7 @@ pub mod settings;
 pub mod spectrum;
 pub use logging as log;
 pub mod sim_log;
+pub mod star_prompt;
 pub mod subcircuit;
 pub mod theme;
 pub mod units;

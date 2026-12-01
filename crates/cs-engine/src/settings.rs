@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use crate::overlays::OverlayLayoutConfig;
+use crate::star_prompt::StarPromptState;
 use crate::units::{join_time, split_time};
 
 /// C++ `CircuitDefaults` hardcoded fallbacks.
@@ -133,6 +134,8 @@ pub struct AppSettings {
     pub shortcuts: BTreeMap<String, String>,
     #[serde(default)]
     pub overlay_layout: OverlayLayoutConfig,
+    #[serde(default)]
+    pub star_prompt: StarPromptState,
 }
 
 impl Default for AppSettings {
@@ -185,6 +188,7 @@ impl Default for AppSettings {
             project_sessions: BTreeMap::new(),
             shortcuts: BTreeMap::new(),
             overlay_layout: OverlayLayoutConfig::default(),
+            star_prompt: StarPromptState::default(),
         }
     }
 }

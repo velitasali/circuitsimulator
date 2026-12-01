@@ -126,6 +126,7 @@ define_ui_icons! {
     SettingsApplications => "settings_applications",
     ShowChart => "show_chart",
     SkipNext => "skip_next",
+    Star => "star",
     StepInto => "step_into",
     StepOver => "step_over",
     Stop => "stop",

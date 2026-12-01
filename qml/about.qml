@@ -79,6 +79,27 @@ Rectangle {
                             acceptedButtons: Qt.NoButton
                         }
                     }
+
+                    AppText {
+                        text: I18n.tr("GitHub:")
+                        color: pal.windowText
+                        font.bold: true
+                    }
+                    AppText {
+                        text: "<a href=\"" + App.githubRepoUrl + "\">" + App.githubRepoUrl + "</a>"
+                        textFormat: Text.RichText
+                        color: pal.windowText
+                        linkColor: pal.highlight
+                        onLinkActivated: (link) => {
+                            App.acceptStarPrompt()
+                            Qt.openUrlExternally(link)
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            acceptedButtons: Qt.NoButton
+                        }
+                    }
                 }
             }
         }

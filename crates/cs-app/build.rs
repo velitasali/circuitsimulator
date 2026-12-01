@@ -565,6 +565,7 @@ fn compile_resources() {
         "CanvasOverflowPanel.qml",
         "installer.qml",
         "UpdateDialog.qml",
+        "StarPromptCard.qml",
         "RepaintDebugOverlay.qml",
         "grid.frag.qsb",
     ];

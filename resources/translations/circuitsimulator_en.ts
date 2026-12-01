@@ -13601,5 +13601,33 @@ false: Fixed value Source or controlled by linker.</translation>
         <source>Wrap text in compiler and simulator messages</source>
         <translation>Wrap text in compiler and simulator messages</translation>
     </message>
+    <message>
+        <source>Star on &amp;GitHub</source>
+        <translation>Star on &amp;GitHub</translation>
+    </message>
+    <message>
+        <source>Star on GitHub</source>
+        <translation>Star on GitHub</translation>
+    </message>
+    <message>
+        <source>GitHub:</source>
+        <translation>GitHub:</translation>
+    </message>
+    <message>
+        <source>Enjoying Circuit Simulator?</source>
+        <translation>Enjoying Circuit Simulator?</translation>
+    </message>
+    <message>
+        <source>If this project has been helpful, consider starring it on GitHub to support development.</source>
+        <translation>If this project has been helpful, consider starring it on GitHub to support development.</translation>
+    </message>
+    <message>
+        <source>Don&apos;t ask again</source>
+        <translation>Don&apos;t ask again</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Later</translation>
+    </message>
 </context>
 </TS>

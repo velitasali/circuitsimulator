@@ -703,6 +703,9 @@ ApplicationWindow {
                 App.showAbout()
             } else if (id === "help.checkUpdates") {
                 Updater.checkForUpdates()
+            } else if (id === "help.starGithub") {
+                App.acceptStarPrompt()
+                Qt.openUrlExternally(App.githubRepoUrl)
             } else if (id === "help.info") {
                 CircuitPanel.toggleInfo()
             } else if (id === "sim.power") {
@@ -1264,6 +1267,15 @@ ApplicationWindow {
         onTriggered: CircuitCanvas.pollFileWatcher()
     }
 
+    // One-shot delay before surfacing the GitHub star prompt on eligible sessions.
+    Timer {
+        id: starPromptTimer
+        interval: App.starPromptForced ? 1500 : 35000
+        running: false
+        repeat: false
+        onTriggered: App.showStarPrompt()
+    }
+
     Connections {
         target: EditorPanel
         function onRequestShowFind() { findWin.bringToFront() }
@@ -1479,6 +1491,8 @@ ApplicationWindow {
         EditorPanel.restoreDrafts()
         EditorPanel.setFirmwareDevices(CircuitCanvas.firmwareDevices)
         Qt.callLater(Updater.checkOnStartup)
+        if (App.recordAppLaunch())
+            starPromptTimer.start()
     }
 
     function openCommandPalette() {

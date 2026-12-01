@@ -1898,6 +1898,41 @@ Item {
         }
     }
 
+    // ---- GitHub Star Prompt (bottom-center, matching overlay toolbar) ----
+    StarPromptCard {
+        id: starPromptCard
+        readonly property rect fitRect: root.r( "fitArea" )
+        readonly property CircuitView canvasView: canvasLoader.item as CircuitView
+        readonly property real hBarHeight: starPromptCard.canvasView
+            ? starPromptCard.canvasView.horizontalScrollBarHeight
+            : ( CircuitCanvas.showScroll ? 12 : 0 )
+        readonly property real bottomPad: starPromptCard.hBarHeight > 0 ? starPromptCard.hBarHeight + 6 : 0
+        readonly property bool hasRoom: starPromptCard.fitRect.width <= 0
+            || starPromptCard.fitRect.width >= 300
+
+        z: 5
+        width: starPromptCard.fitRect.width > 0
+            ? Math.min( starPromptCard.implicitWidth, starPromptCard.fitRect.width )
+            : starPromptCard.implicitWidth
+        x: root.centeredOverlayX( starPromptCard.width )
+        y: starPromptCard.fitRect.height > 0
+            ? Math.max( starPromptCard.fitRect.y,
+                        starPromptCard.fitRect.y + starPromptCard.fitRect.height
+                        - starPromptCard.height - starPromptCard.bottomPad )
+            : Math.max( 12, root.height - starPromptCard.height - 12 - starPromptCard.bottomPad )
+        shown: App.starPromptVisible
+            && starPromptCard.hasRoom
+            && !modeBanner.visible
+            && !Updater.dialogVisible
+
+        onStarRequested: {
+            App.acceptStarPrompt()
+            Qt.openUrlExternally( App.githubRepoUrl )
+        }
+        onLaterRequested: App.snoozeStarPrompt()
+        onDismissRequested: App.dismissStarPrompt()
+    }
+
     AppContextMenu {
         id: zoomMenu
         // No submenus, so the window popup is unnecessary. Item fits inside

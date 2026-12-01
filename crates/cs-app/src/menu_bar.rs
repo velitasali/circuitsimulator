@@ -664,6 +664,14 @@ fn build_menus(
                     false,
                     c,
                 ),
+                item(
+                    "help.starGithub",
+                    &t("Star on &GitHub"),
+                    true,
+                    false,
+                    false,
+                    c,
+                ),
                 sep(),
                 item(
                     "help.about",

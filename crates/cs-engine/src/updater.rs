@@ -24,6 +24,9 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// GitHub repository slug (`owner/repo`).
 pub const GITHUB_REPO: &str = "velitasali/CircuitSimulator";
 
+/// Public HTML page for the GitHub repository.
+pub const GITHUB_REPO_URL: &str = "https://github.com/velitasali/CircuitSimulator";
+
 /// GitHub REST API endpoint for the latest published release.
 pub const GITHUB_LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/velitasali/CircuitSimulator/releases/latest";

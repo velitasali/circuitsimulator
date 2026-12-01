@@ -1,6 +1,9 @@
 use crate::macos_host;
 use crate::path_util::strip_file_url;
+use cs_engine::settings;
+use cs_engine::star_prompt::{self, StarPromptStatus};
 use cs_engine::theme::{ColorId, ColorTheme};
+use cs_engine::updater::GITHUB_REPO_URL;
 use qtbridge::qobject;
 
 pub struct App {
@@ -29,6 +32,8 @@ pub struct App {
     min_window_height: i32,
     default_window_width: i32,
     default_window_height: i32,
+    star_prompt_visible: bool,
+    star_prompt_recorded: bool,
 }
 
 impl Default for App {
@@ -62,6 +67,8 @@ impl Default for App {
             min_window_height: cs_engine::settings::MIN_WINDOW_HEIGHT,
             default_window_width: cs_engine::settings::DEFAULT_WINDOW_WIDTH,
             default_window_height: cs_engine::settings::DEFAULT_WINDOW_HEIGHT,
+            star_prompt_visible: false,
+            star_prompt_recorded: false,
         }
     }
 }
@@ -177,6 +184,13 @@ impl App {
         Read = default_window_height,
         Constant
     );
+    qproperty!("githubRepoUrl", Read = github_repo_url, Constant);
+    qproperty!("starPromptForced", Read = star_prompt_forced, Constant);
+    qproperty!(
+        "starPromptVisible",
+        Read = star_prompt_visible,
+        Notify = star_prompt_visible_changed
+    );
 
     #[qsignal]
     fn window_title_changed(&mut self);
@@ -229,6 +243,8 @@ impl App {
     fn focus_search_requested(&mut self);
     #[qsignal]
     fn flush_session(&mut self);
+    #[qsignal]
+    fn star_prompt_visible_changed(&mut self);
 
     fn window_title(&self) -> String {
         self.window_title.clone()
@@ -730,6 +746,81 @@ impl App {
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(cs_engine::compat::simulide::is_circuit_extension)
+    }
+
+    fn github_repo_url(&self) -> String {
+        GITHUB_REPO_URL.to_string()
+    }
+
+    fn star_prompt_forced(&self) -> bool {
+        star_prompt::is_forced()
+    }
+
+    fn star_prompt_visible(&self) -> bool {
+        self.star_prompt_visible
+    }
+
+    #[qslot]
+    fn record_app_launch(&mut self) -> bool {
+        if self.star_prompt_recorded {
+            return false;
+        }
+        self.star_prompt_recorded = true;
+        if star_prompt::is_forced() {
+            return true;
+        }
+        let now = star_prompt::now_unix_secs();
+        let pending = settings::with(|s| s.star_prompt.status == StarPromptStatus::Pending);
+        if !pending {
+            return false;
+        }
+        settings::edit(|s| {
+            star_prompt::record_launch(&mut s.star_prompt, now);
+        });
+        settings::with(|s| star_prompt::should_show(&s.star_prompt, now))
+    }
+
+    #[qslot]
+    fn show_star_prompt(&mut self) {
+        if self.star_prompt_visible {
+            return;
+        }
+        let eligible = star_prompt::is_forced()
+            || settings::with(|s| {
+                star_prompt::should_show(&s.star_prompt, star_prompt::now_unix_secs())
+            });
+        if eligible {
+            self.star_prompt_visible = true;
+            self.star_prompt_visible_changed();
+        }
+    }
+
+    #[qslot]
+    fn accept_star_prompt(&mut self) {
+        settings::edit(|s| star_prompt::mark_starred(&mut s.star_prompt));
+        if self.star_prompt_visible {
+            self.star_prompt_visible = false;
+            self.star_prompt_visible_changed();
+        }
+    }
+
+    #[qslot]
+    fn snooze_star_prompt(&mut self) {
+        let now = star_prompt::now_unix_secs();
+        settings::edit(|s| star_prompt::mark_snoozed(&mut s.star_prompt, now));
+        if self.star_prompt_visible {
+            self.star_prompt_visible = false;
+            self.star_prompt_visible_changed();
+        }
+    }
+
+    #[qslot]
+    fn dismiss_star_prompt(&mut self) {
+        settings::edit(|s| star_prompt::mark_dismissed(&mut s.star_prompt));
+        if self.star_prompt_visible {
+            self.star_prompt_visible = false;
+            self.star_prompt_visible_changed();
+        }
     }
 }
 

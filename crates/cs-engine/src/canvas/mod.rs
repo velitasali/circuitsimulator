@@ -1154,30 +1154,38 @@ impl Canvas {
         if ibr.is_null() || (self.scene.items().is_empty() && self.scene.wires().is_empty()) {
             return Change::default();
         }
-        let max_abs_x = ibr.left().abs().max(ibr.right().abs());
-        let max_abs_y = ibr.top().abs().max(ibr.bottom().abs());
-        let m = margin.max(40.0);
-        let req_w_raw = ((max_abs_x + m) * 2.0).ceil() as i32;
-        let req_h_raw = ((max_abs_y + m) * 2.0).ceil() as i32;
+        let (dx, dy) = Scene::center_delta(ibr);
         let cur_w = self.scene.settings().width;
         let cur_h = self.scene.settings().height;
-        let new_w = (((req_w_raw + 99) / 100) * 100)
-            .max(cur_w)
-            .clamp(100, 10_000);
-        let new_h = (((req_h_raw + 99) / 100) * 100)
-            .max(cur_h)
-            .clamp(100, 10_000);
+        let (new_w, new_h) = self.scene.auto_fit_dimensions(ibr, margin);
 
-        if new_w == cur_w && new_h == cur_h {
+        let moved = dx != 0.0 || dy != 0.0;
+        let resized = new_w != cur_w || new_h != cur_h;
+        if !moved && !resized {
             return Change::default();
         }
 
         self.push_undo();
-        let mut s = self.scene.settings().clone();
-        s.width = new_w;
-        s.height = new_h;
-        let mut c = self.set_circ_settings(s);
-        c.history = true;
+        let mut c = Change {
+            history: true,
+            ..Change::default()
+        };
+        if moved {
+            self.scene.translate_all(dx, dy);
+            self.dirty.mark_full();
+            c.items = true;
+            c.wires = true;
+        }
+        if resized {
+            let mut s = self.scene.settings().clone();
+            s.width = new_w;
+            s.height = new_h;
+            c.merge(self.set_circ_settings(s));
+        }
+        if moved {
+            self.sync_last_scene();
+            c.merge(self.update_hover(self.last_scene, 0));
+        }
         c
     }
 
@@ -1186,9 +1194,7 @@ impl Canvas {
         if ibr.is_null() || (self.scene.items().is_empty() && self.scene.wires().is_empty()) {
             return Change::default();
         }
-        let center = ibr.center();
-        let dx = (-center.x / 8.0).round() * 8.0;
-        let dy = (-center.y / 8.0).round() * 8.0;
+        let (dx, dy) = Scene::center_delta(ibr);
         if dx == 0.0 && dy == 0.0 {
             return Change::default();
         }

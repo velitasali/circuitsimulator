@@ -2744,6 +2744,75 @@ fn test_canvas_center_circuit() {
 }
 
 #[test]
+fn test_add_all_components_then_auto_fit_resolves_overflow() {
+    let mut c = Canvas::empty();
+    c.set_view_size(1200.0, 800.0);
+    c.add_all_components();
+
+    let ibr_before = c.scene.items_bounding_rect();
+    let info_before = c.canvas_overflow_info();
+    assert!(info_before.has_overflow);
+    assert!(info_before.overflowing_count > 0);
+    assert!(
+        info_before.required_height < 10_000,
+        "recommended height should reflect centered bounds, not hit 10000 cap: {:?}",
+        info_before
+    );
+
+    let fit_change = c.auto_fit_canvas(200.0);
+    assert!(fit_change.items);
+    assert!(fit_change.settings);
+    assert!(fit_change.history);
+
+    let info_after = c.canvas_overflow_info();
+    assert!(
+        !info_after.has_overflow,
+        "auto_fit_canvas should resolve overflow immediately, got {:?}",
+        info_after
+    );
+    assert_eq!(info_after.overflowing_count, 0);
+    assert_eq!(c.circ_settings().width, info_before.required_width);
+    assert_eq!(c.circ_settings().height, info_before.required_height);
+
+    // Calling auto_fit_canvas a second time is idempotent
+    let second_fit = c.auto_fit_canvas(200.0);
+    assert!(!second_fit.items);
+    assert!(!second_fit.settings);
+    assert!(!second_fit.history);
+
+    // A single undo reverts both canvas size and component positions
+    assert!(c.can_undo());
+    c.undo();
+    assert_eq!(c.circ_settings().width, info_before.current_width);
+    assert_eq!(c.circ_settings().height, info_before.current_height);
+    assert_eq!(c.scene.items_bounding_rect(), ibr_before);
+    assert!(c.canvas_overflow_info().has_overflow);
+}
+
+#[test]
+fn test_auto_fit_centers_small_off_center_overflow_without_bloating_canvas() {
+    let mut c = Canvas::empty();
+    c.set_view_size(800.0, 600.0);
+    let mut s = c.circ_settings().clone();
+    s.width = 1000;
+    s.height = 800;
+    c.set_circ_settings(s);
+
+    // Off-center pair that fits inside 1000x800 once centered
+    c.scene.add_default_resistor(600.0, 500.0);
+    c.scene.add_default_resistor(800.0, 500.0);
+    assert!(c.canvas_overflow_info().has_overflow);
+
+    let fit = c.auto_fit_canvas(200.0);
+    assert!(fit.items);
+    assert!(fit.history);
+    assert!(!fit.settings);
+    assert_eq!(c.circ_settings().width, 1000);
+    assert_eq!(c.circ_settings().height, 800);
+    assert!(!c.canvas_overflow_info().has_overflow);
+}
+
+#[test]
 fn test_drag_node_moves_connected_wires() {
     let src = include_str!("../../tests/fixtures/divider.sim1");
     let mut c = Canvas::empty();

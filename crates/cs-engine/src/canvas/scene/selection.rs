@@ -423,19 +423,7 @@ impl Scene {
             || ibr.top() < sr.top() - 1e-4
             || ibr.bottom() > sr.bottom() + 1e-4;
 
-        let max_abs_x = ibr.left().abs().max(ibr.right().abs());
-        let max_abs_y = ibr.top().abs().max(ibr.bottom().abs());
-        let margin = 200.0;
-
-        let req_w_raw = ((max_abs_x + margin) * 2.0).ceil() as i32;
-        let req_h_raw = ((max_abs_y + margin) * 2.0).ceil() as i32;
-
-        let required_width = (((req_w_raw + 99) / 100) * 100)
-            .max(cur_w)
-            .clamp(100, 10_000);
-        let required_height = (((req_h_raw + 99) / 100) * 100)
-            .max(cur_h)
-            .clamp(100, 10_000);
+        let (required_width, required_height) = self.auto_fit_dimensions(ibr, 200.0);
 
         CanvasOverflowInfo {
             has_overflow,
@@ -446,6 +434,50 @@ impl Scene {
             current_height: cur_h,
             items_bounds: ibr,
         }
+    }
+
+    /// Compute the grid-snapped `(dx, dy)` translation that centers `ibr` on the
+    /// scene origin `(0, 0)`. Returns `0.0` on an axis whose center is already
+    /// within half a grid step (`4.0 px`) of zero so repeated calls are idempotent.
+    pub fn center_delta(ibr: Rect) -> (f64, f64) {
+        if ibr.is_null() {
+            return (0.0, 0.0);
+        }
+        let center = ibr.center();
+        let snap = |v: f64| {
+            if v.abs() <= 4.0 {
+                0.0
+            } else {
+                (-v / 8.0).round() * 8.0
+            }
+        };
+        (snap(center.x), snap(center.y))
+    }
+
+    /// Compute the target `(width, height)` needed to fit `ibr` with `margin`
+    /// after centering it around the scene origin, preserving at least the
+    /// current canvas dimensions and clamping to `[100, 10_000]`.
+    pub fn auto_fit_dimensions(&self, ibr: Rect, margin: f64) -> (i32, i32) {
+        let cur_w = self.settings.width;
+        let cur_h = self.settings.height;
+        if ibr.is_null() {
+            return (cur_w, cur_h);
+        }
+        let (dx, dy) = Self::center_delta(ibr);
+        let max_abs_x = (ibr.left() + dx).abs().max((ibr.right() + dx).abs());
+        let max_abs_y = (ibr.top() + dy).abs().max((ibr.bottom() + dy).abs());
+        let m = margin.max(40.0);
+
+        let req_w_raw = ((max_abs_x + m) * 2.0).ceil() as i32;
+        let req_h_raw = ((max_abs_y + m) * 2.0).ceil() as i32;
+
+        let required_width = (((req_w_raw + 99) / 100) * 100)
+            .max(cur_w)
+            .clamp(100, 10_000);
+        let required_height = (((req_h_raw + 99) / 100) * 100)
+            .max(cur_h)
+            .clamp(100, 10_000);
+        (required_width, required_height)
     }
 
     pub fn select_overflowing(&mut self) -> bool {
@@ -496,9 +528,7 @@ impl Scene {
         if ibr.is_null() || (self.items.is_empty() && self.wires.is_empty()) {
             return (0.0, 0.0);
         }
-        let center = ibr.center();
-        let dx = (-center.x / 8.0).round() * 8.0;
-        let dy = (-center.y / 8.0).round() * 8.0;
+        let (dx, dy) = Self::center_delta(ibr);
         if dx == 0.0 && dy == 0.0 {
             return (0.0, 0.0);
         }

@@ -163,39 +163,63 @@ impl Drawable for Bjt {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
         d.fill_circle(2.0, 0.0, 14.0, ctx.pal.body.fade(COMPONENT_FILL_ALPHA));
         d.stroke_circle(2.0, 0.0, 14.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+
+        // Base lead and crisp bold base bar.
         d.line(
             -12.0,
             0.0,
-            -4.0,
+            -3.6,
             0.0,
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
-        d.line(
-            -4.0,
-            -8.0,
-            -4.0,
-            8.0,
+        d.fill_rect(-4.4, -7.5, 1.8, 15.0, ctx.pal.border);
+
+        // Collector leg: angled cleanly inside the circle to meet the vertical pin stem.
+        d.polyline(
+            &[[-2.8, -3.5], [8.0, -9.8], [8.0, -12.5]],
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
+            false,
         );
-        d.line(
-            -4.0,
-            -4.0,
-            8.0,
-            -12.0,
+
+        // Emitter leg and symmetric arrowhead computed along the emitter axis.
+        let (x0, y0) = (-2.8, 3.5);
+        let (x1, y1) = (8.0, 9.8);
+        d.polyline(
+            &[[x0, y0], [x1, y1], [8.0, 12.5]],
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
+            false,
         );
-        if self.pnp {
-            d.line(-4.0, 4.0, -0.4, 6.4, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-            d.fill_poly(&[[-0.4, 6.4], [0.89, 9.66], [3.11, 6.34]], ctx.pal.border);
-            d.line(2.0, 8.0, 8.0, 12.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let len = dx.hypot(dy);
+        let ux = dx / len;
+        let uy = dy / len;
+        let nx = -uy;
+        let ny = ux;
+        let arrow_len = 4.2;
+        let half_w = 2.0;
+
+        let (tip_x, tip_y, base_x, base_y) = if self.pnp {
+            let tx = x0 + ux * (len * 0.22);
+            let ty = y0 + uy * (len * 0.22);
+            (tx, ty, tx + ux * arrow_len, ty + uy * arrow_len)
         } else {
-            d.line(-4.0, 4.0, 2.6, 8.4, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-            d.fill_poly(&[[5.0, 10.0], [1.49, 10.06], [3.71, 6.74]], ctx.pal.border);
-            d.line(5.0, 10.0, 8.0, 12.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-        }
+            let tx = x0 + ux * (len * 0.78);
+            let ty = y0 + uy * (len * 0.78);
+            (tx, ty, tx - ux * arrow_len, ty - uy * arrow_len)
+        };
+        d.fill_poly(
+            &[
+                [tip_x, tip_y],
+                [base_x + nx * half_w, base_y + ny * half_w],
+                [base_x - nx * half_w, base_y - ny * half_w],
+            ],
+            ctx.pal.border,
+        );
         true
     }
 }

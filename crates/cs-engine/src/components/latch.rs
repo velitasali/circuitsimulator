@@ -222,15 +222,15 @@ impl Component for Latch {
             );
         }
         if self.use_reset {
+            let top_y = -((h as f64) / 2.0) * 8.0;
             pins.push(
-                CompPin::new("-rst", 0.0, -((h as f64) / 2.0) * 8.0, 90, 8.0)
-                    .with_direction(PinDirection::In),
+                CompPin::new("-rst", 0.0, top_y - 8.0, 90, 8.0).with_direction(PinDirection::In),
             );
         }
         if self.tristate {
+            let bot_y = ((h as f64) / 2.0) * 8.0;
             pins.push(
-                CompPin::new("-oe", 0.0, ((h as f64) / 2.0) * 8.0, 270, 8.0)
-                    .with_direction(PinDirection::In),
+                CompPin::new("-oe", 0.0, bot_y + 8.0, 270, 8.0).with_direction(PinDirection::In),
             );
         }
         pins
@@ -249,10 +249,14 @@ impl Stampable for Latch {
 impl Drawable for Latch {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
         let ch = self.channels.max(1);
-        let h = (ch + 2) as f64 * 8.0;
+        let h_units = ch + 2;
+        let h = h_units as f64 * 8.0;
+        let top_y = -h / 2.0;
+        let bot_y = h / 2.0;
+
         d.fill_round_rect(
             -16.0,
-            -h / 2.0,
+            top_y,
             32.0,
             h,
             2.0,
@@ -260,16 +264,95 @@ impl Drawable for Latch {
         );
         d.stroke_round_rect(
             -16.0,
-            -h / 2.0,
+            top_y,
             32.0,
             h,
             2.0,
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
-        d.push(0.0, 0.0, -90.0, 1.0, 1.0);
-        d.text(0.0, 0.0, "LATCH", 7.0, ctx.pal.border, Align::Center);
-        d.pop();
+
+        let lbl_col = ctx.pal.border.fade(0.8);
+        let scene = ctx.canvas.scene();
+        let y0 = top_y + 8.0;
+
+        // Data input (D) and output (Q) pin labels (plus input inversion bubbles when enabled).
+        let use_short_idx = ch > 10;
+        for i in 0..ch {
+            let py = y0 + i as f64 * 8.0;
+            if self.invert_inputs {
+                d.fill_circle(-16.0, py, 1.4, ctx.pal.body);
+                d.stroke_circle(-16.0, py, 1.4, ctx.pal.border, 0.8);
+            }
+            let in_lbl = if use_short_idx {
+                i.to_string()
+            } else {
+                format!("D{i}")
+            };
+            let out_lbl = if use_short_idx {
+                i.to_string()
+            } else {
+                format!("Q{i}")
+            };
+            let lx = if self.invert_inputs { -13.2 } else { -13.8 };
+            d.text(lx, py - 2.3, &in_lbl, 4.3, lbl_col, Align::TopLeft);
+            d.text(13.8, py - 2.3, &out_lbl, 4.3, lbl_col, Align::Right);
+        }
+
+        // Clock / Enable trigger marking on the bottom-left control pin.
+        let y_clk = y0 + ch as f64 * 8.0;
+        match self.trigger {
+            Trigger::Clock => {
+                d.stroke_poly(
+                    &[[-16.0, y_clk - 2.4], [-12.6, y_clk], [-16.0, y_clk + 2.4]],
+                    ctx.pal.border,
+                    0.85,
+                    false,
+                );
+            }
+            Trigger::Enable => {
+                d.text(-13.8, y_clk - 2.3, "EN", 4.3, lbl_col, Align::TopLeft);
+            }
+            Trigger::None => {}
+        }
+
+        // Top Reset pin bubble & label (active-low by default).
+        if self.use_reset {
+            let rst_inv =
+                ctx.item_id.is_empty() || scene.is_pin_inverted(&format!("{}-rst", ctx.item_id));
+            if rst_inv {
+                d.fill_circle(0.0, top_y, 1.6, ctx.pal.body);
+                d.stroke_circle(0.0, top_y, 1.6, ctx.pal.border, 0.85);
+                d.line(-2.2, top_y + 2.9, 2.2, top_y + 2.9, lbl_col, 0.55);
+            }
+            d.text(0.0, top_y + 5.7, "R", 4.4, lbl_col, Align::Center);
+        }
+
+        // Bottom Output Enable pin bubble & label (active-low by default).
+        if self.tristate {
+            let oe_inv =
+                ctx.item_id.is_empty() || scene.is_pin_inverted(&format!("{}-oe", ctx.item_id));
+            if oe_inv {
+                d.fill_circle(0.0, bot_y, 1.6, ctx.pal.body);
+                d.stroke_circle(0.0, bot_y, 1.6, ctx.pal.border, 0.85);
+                d.line(-3.0, bot_y - 7.8, 3.0, bot_y - 7.8, lbl_col, 0.55);
+            }
+            d.text(0.0, bot_y - 4.8, "OE", 4.4, lbl_col, Align::Center);
+        }
+
+        // Chip title: rotated vertically when tall enough, tucked neatly between R and OE.
+        if ch >= 3 {
+            let title_y = match (self.use_reset, self.tristate) {
+                (true, false) => 3.5,
+                (false, true) => -3.5,
+                _ => 0.0,
+            };
+            d.push(0.0, title_y, -90.0, 1.0, 1.0);
+            d.text_bold(0.0, 0.0, "LATCH", 5.2, ctx.pal.border, Align::Center);
+            d.pop();
+        } else if ch == 2 {
+            d.text_bold(0.0, 0.0, "L", 5.0, ctx.pal.border, Align::Center);
+        }
         true
     }
 }

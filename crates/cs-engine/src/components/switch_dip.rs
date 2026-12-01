@@ -305,7 +305,7 @@ impl Drawable for SwitchDip {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
         let n = self.size.max(1);
         let h = n as f64 * 8.0;
-        d.fill_round_rect(-3.0, -28.0, 14.0, h, 2.0, ctx.pal.body.fade(0.4));
+        d.fill_round_rect(-3.0, -28.0, 14.0, h, 2.0, ctx.pal.body.fade(0.45));
         d.stroke_round_rect(
             -3.0,
             -28.0,
@@ -315,12 +315,59 @@ impl Drawable for SwitchDip {
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
+
+        let track_x = -0.5;
+        let track_w = 9.0;
+        let track_h = 4.8;
+        let track_r = 1.2;
+        let thumb_w = 3.8;
+        let thumb_h = 3.4;
+        let thumb_r = 0.75;
+        let inset = 0.65;
+        let dark_body = ctx.pal.body.r < 128;
+
         for i in 0..n {
             let on = (self.state & (1 << i)) != 0;
-            let ty = -27.0 + i as f64 * 8.0;
-            d.stroke_rect(1.0, ty, 6.0, 6.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-            let sy = if on { ty + 0.5 } else { ty + 2.9 };
-            d.fill_round_rect(1.6, sy, 4.8, 2.6, 0.8, ctx.pal.border);
+            let cy = -24.0 + i as f64 * 8.0;
+            let track_y = cy - track_h * 0.5;
+
+            let (track_fill, track_stroke) = if on {
+                (ctx.pal.pin_open_high.fade(0.65), ctx.pal.border.fade(0.85))
+            } else if dark_body {
+                (ctx.pal.canvas.fade(0.85), ctx.pal.border.fade(0.55))
+            } else {
+                (ctx.pal.border.fade(0.16), ctx.pal.border.fade(0.55))
+            };
+            d.fill_round_rect(track_x, track_y, track_w, track_h, track_r, track_fill);
+            d.stroke_round_rect(
+                track_x,
+                track_y,
+                track_w,
+                track_h,
+                track_r,
+                track_stroke,
+                0.65,
+            );
+
+            let thumb_x = if on {
+                track_x + track_w - thumb_w - inset
+            } else {
+                track_x + inset
+            };
+            let thumb_y = cy - thumb_h * 0.5;
+            d.fill_round_rect(thumb_x, thumb_y, thumb_w, thumb_h, thumb_r, ctx.pal.body);
+            d.stroke_round_rect(
+                thumb_x,
+                thumb_y,
+                thumb_w,
+                thumb_h,
+                thumb_r,
+                ctx.pal.border,
+                0.75,
+            );
+
+            let gx = thumb_x + thumb_w * 0.5;
+            d.line(gx, cy - 0.85, gx, cy + 0.85, ctx.pal.border.fade(0.55), 0.6);
         }
         true
     }

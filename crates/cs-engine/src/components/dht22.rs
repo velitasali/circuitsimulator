@@ -300,7 +300,7 @@ use crate::theme::{COMPONENT_BORDER_WIDTH, COMPONENT_FILL_ALPHA};
 
 impl super::drawable::Drawable for DHT22 {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
-        // Enclosure (40x68)
+        // Enclosure (40x68: x in [-20, 20], y in [-40, 28])
         d.fill_round_rect(
             -20.0,
             -40.0,
@@ -319,28 +319,59 @@ impl super::drawable::Drawable for DHT22 {
             COMPONENT_BORDER_WIDTH,
         );
 
-        // Model name
-        d.text(
+        // Model title with comfortable top margin
+        d.text_bold(
             0.0,
-            -36.0,
+            -33.5,
             self.model.as_str(),
-            7.0,
+            6.5,
             ctx.pal.border,
             Align::Center,
         );
 
-        // Horizontal grill slots
-        let slot_color = ctx.pal.border.fade(0.35);
-        for i in 0..4 {
-            let y = -26.0 + i as f64 * 4.0;
-            d.fill_round_rect(-14.0, y, 28.0, 2.0, 1.0, slot_color);
+        // Authentic 4x3 perforated sensor vent grille
+        d.fill_round_rect(-15.0, -27.5, 30.0, 19.5, 1.8, ctx.pal.border.fade(0.07));
+        d.stroke_round_rect(
+            -15.0,
+            -27.5,
+            30.0,
+            19.5,
+            1.8,
+            ctx.pal.border.fade(0.32),
+            0.65,
+        );
+        let slot_color = ctx.pal.border.fade(0.28);
+        for row in 0..3 {
+            let sy = -25.0 + row as f64 * 5.6;
+            for col in 0..4 {
+                let sx = -12.6 + col as f64 * 6.6;
+                d.fill_round_rect(sx, sy, 5.2, 3.6, 0.8, slot_color);
+            }
         }
 
-        // Temperature & Humidity readouts
+        // Recessed dual readout panel (Temp / Humidity)
+        d.fill_round_rect(-15.5, -4.5, 31.0, 22.0, 2.0, ctx.pal.border.fade(0.07));
+        d.stroke_round_rect(
+            -15.5,
+            -4.5,
+            31.0,
+            22.0,
+            2.0,
+            ctx.pal.border.fade(0.32),
+            0.65,
+        );
+        d.line(-13.0, 6.5, 13.0, 6.5, ctx.pal.border.fade(0.22), 0.55);
+
         let t_str = format!("{:.1} °C", self.temp);
         let h_str = format!("{:.1} %", self.humi);
-        d.text(0.0, -7.0, &t_str, 7.0, ctx.pal.border, Align::Center);
-        d.text(0.0, 5.0, &h_str, 7.0, ctx.pal.border, Align::Center);
+        d.text_bold(0.0, 1.0, &t_str, 6.4, ctx.pal.border, Align::Center);
+        d.text_bold(0.0, 12.2, &h_str, 6.4, ctx.pal.border, Align::Center);
+
+        // Subtle bottom pin legend aligned over the 4 bottom pins (x = -12, -4, 4, 12)
+        let pin_lbl_col = ctx.pal.border.fade(0.6);
+        for (px, lbl) in [(-12.0, "V"), (-4.0, "D"), (4.0, "·"), (12.0, "G")] {
+            d.text(px, 23.0, lbl, 4.4, pin_lbl_col, Align::Center);
+        }
 
         true
     }

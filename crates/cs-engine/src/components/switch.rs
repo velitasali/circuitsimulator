@@ -277,7 +277,8 @@ impl Drawable for Switch {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
         let p = self.poles.max(1);
         let closed = self.electrically_closed();
-        if !self.show_button {
+        let show_as_button = self.show_button || ctx.on_board || !self.key.is_empty();
+        if !show_as_button {
             if p > 1 {
                 let y2 = -16.0 * (p - 1) as f64 - 4.0;
                 d.polyline(&[[0.0, 4.0], [0.0, y2]], ctx.pal.border, 1.0, true);
@@ -311,37 +312,107 @@ impl Drawable for Switch {
                     d.fill_circle(10.0, y - 8.0, 1.2, ctx.pal.border);
                 }
             }
+            return true;
         }
-        if self.show_button || !self.key.is_empty() {
-            let center_y = -16.0 * (p as f64 - 1.0) / 2.0;
-            let bg = if self.checked {
-                ctx.pal.border
-            } else {
-                ctx.pal.body.fade(0.85)
-            };
-            let fg = if self.checked {
-                ctx.pal.body
-            } else {
-                ctx.pal.border
-            };
-            d.fill_round_rect(-6.0, center_y - 5.0, 12.0, 10.0, 2.0, bg);
-            d.stroke_round_rect(
-                -6.0,
-                center_y - 5.0,
-                12.0,
-                10.0,
-                2.0,
-                ctx.pal.border,
-                COMPONENT_BORDER_WIDTH,
+
+        // Tactile latching toggle-switch housing spanning x = -10..+10 to meet pin stems cleanly.
+        let outer_top = -16.0 * (p - 1) as f64 - if self.double_throw { 11.5 } else { 7.5 };
+        let outer_bot = 7.5;
+        let outer_h = outer_bot - outer_top;
+        let center_y = (outer_top + outer_bot) * 0.5;
+
+        d.fill_round_rect(-10.0, outer_top, 20.0, outer_h, 2.4, ctx.pal.body);
+        d.fill_round_rect(
+            -10.0,
+            outer_top,
+            20.0,
+            outer_h,
+            2.4,
+            ctx.pal.border.fade(0.08),
+        );
+        d.stroke_round_rect(
+            -10.0,
+            outer_top,
+            20.0,
+            outer_h,
+            2.4,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+
+        let txt = if !self.key.is_empty() {
+            self.key.as_str()
+        } else if self.checked {
+            "ON"
+        } else {
+            "OFF"
+        };
+        let char_count = txt.chars().count();
+        let font_size = match char_count {
+            0 | 1 => 6.2,
+            2 => 5.4,
+            3 => 4.8,
+            _ => (11.5 / (char_count as f64 * 0.65)).clamp(3.2, 4.4),
+        };
+
+        // Recessed rocker well + inner toggle cap with crisp ON/OFF indicator bar.
+        d.fill_round_rect(
+            -7.6,
+            center_y - 5.0,
+            15.2,
+            10.0,
+            2.0,
+            ctx.pal.border.fade(0.16),
+        );
+        if self.checked {
+            // Latched ON: subtle green status glow + crisp depressed rocker cap
+            d.fill_round_rect(
+                -7.2,
+                center_y - 4.4,
+                14.4,
+                9.0,
+                1.6,
+                ctx.pal.pin_open_high.fade(0.28),
             );
-            let txt = if !self.key.is_empty() {
-                &self.key
-            } else if self.checked {
-                "ON"
-            } else {
-                "OFF"
-            };
-            d.text(0.0, center_y, txt, 6.0, fg, Align::Center);
+            d.stroke_round_rect(-7.2, center_y - 4.4, 14.4, 9.0, 1.6, ctx.pal.border, 0.8);
+            // Illuminated ON indicator strip along the top edge of the rocker
+            d.fill_round_rect(-4.0, center_y - 3.3, 8.0, 1.4, 0.7, ctx.pal.pin_open_high);
+            d.text_bold(
+                0.0,
+                center_y + 1.1,
+                txt,
+                font_size,
+                ctx.pal.border,
+                Align::Center,
+            );
+        } else {
+            // Raised OFF rocker cap with bottom 3D lip shadow and muted indicator strip
+            d.fill_round_rect(
+                -7.2,
+                center_y - 3.8,
+                14.4,
+                9.2,
+                1.6,
+                ctx.pal.border.fade(0.26),
+            );
+            d.fill_round_rect(-7.2, center_y - 4.7, 14.4, 9.0, 1.6, ctx.pal.body);
+            d.stroke_round_rect(-7.2, center_y - 4.7, 14.4, 9.0, 1.6, ctx.pal.border, 0.75);
+            d.fill_round_rect(
+                -4.0,
+                center_y - 3.5,
+                8.0,
+                1.2,
+                0.6,
+                ctx.pal.border.fade(0.25),
+            );
+            d.text_bold(
+                0.0,
+                center_y + 0.9,
+                txt,
+                font_size,
+                ctx.pal.border,
+                Align::Center,
+            );
         }
         true
     }

@@ -151,31 +151,49 @@ use crate::theme::{COMPONENT_BORDER_WIDTH, COMPONENT_FILL_ALPHA};
 
 impl super::drawable::Drawable for DS18B20 {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
-        // Module body (40x40)
+        // Module body (40x40: x in [-20, 20], y in [-20, 20])
         d.fill_round_rect(
             -20.0,
             -20.0,
             40.0,
             40.0,
-            3.0,
+            3.5,
             ctx.pal.body.fade(COMPONENT_FILL_ALPHA),
         );
+        // Subtle top bevel band evoking a TO-92 flat-face package
+        d.fill_round_rect(-19.0, -19.0, 38.0, 4.5, 2.0, ctx.pal.border.fade(0.10));
         d.stroke_round_rect(
             -20.0,
             -20.0,
             40.0,
             40.0,
-            3.0,
+            3.5,
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
 
         // Chip title
-        d.text(0.0, -12.0, "DS18B20", 7.0, ctx.pal.border, Align::Center);
+        d.text_bold(0.0, -10.2, "DS18B20", 6.2, ctx.pal.border, Align::Center);
 
-        // Temperature readout
+        // Recessed temperature readout pill
+        d.fill_round_rect(-15.5, -4.2, 31.0, 13.5, 2.0, ctx.pal.border.fade(0.07));
+        d.stroke_round_rect(
+            -15.5,
+            -4.2,
+            31.0,
+            13.5,
+            2.0,
+            ctx.pal.border.fade(0.32),
+            0.65,
+        );
         let t_str = format!("{:.1} °C", self.temp);
-        d.text(0.0, 2.0, &t_str, 8.0, ctx.pal.border, Align::Center);
+        d.text_bold(0.0, 2.6, &t_str, 6.8, ctx.pal.border, Align::Center);
+
+        // Subtle bottom pin legend aligned over GND (-8), DQ (0), VDD (+8)
+        let pin_lbl_col = ctx.pal.border.fade(0.6);
+        for (px, lbl) in [(-8.0, "G"), (0.0, "DQ"), (8.0, "V")] {
+            d.text(px, 14.8, lbl, 4.4, pin_lbl_col, Align::Center);
+        }
 
         true
     }

@@ -1,16 +1,17 @@
 //! Shift register with parallel outputs (74164 / 74595).
 
-use super::drawable::{Drawable, paint_chip_body};
+use super::drawable::Drawable;
 use super::props::{PropDef, PropError, PropValue, expect_bool, expect_int};
 use super::{CompPin, Component, Stampable};
 use crate::canvas::Pin;
 use crate::canvas::PinDirection;
 use crate::canvas::Point;
 use crate::canvas::Rect;
-use crate::canvas::draw::{Draw, PaintCtx};
+use crate::canvas::draw::{Align, Draw, PaintCtx};
 use crate::digital::ShiftRegState;
 use crate::elements::Kind;
 use crate::matrix::CircMatrix;
+use crate::theme::{COMPONENT_BORDER_WIDTH, COMPONENT_FILL_ALPHA};
 
 const MIN_BITS: usize = 1;
 const MAX_BITS: usize = 32;
@@ -149,7 +150,61 @@ impl Stampable for ShiftReg {
 
 impl Drawable for ShiftReg {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
-        paint_chip_body(d, ctx.pal, self.body(), "SHIFT REG", true);
+        let r = self.body();
+        d.fill_round_rect(
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            2.0,
+            ctx.pal.body.fade(COMPONENT_FILL_ALPHA),
+        );
+        d.stroke_round_rect(
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            2.0,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+
+        let lbl_col = ctx.pal.border.fade(0.8);
+
+        // Top active-low OE inversion bubble and overlined OE label
+        let top_y = r.y;
+        d.fill_circle(0.0, top_y, 1.6, ctx.pal.body);
+        d.stroke_circle(0.0, top_y, 1.6, ctx.pal.border, 0.85);
+        d.line(-3.0, top_y + 3.2, 3.0, top_y + 3.2, lbl_col, 0.55);
+        d.text(0.0, top_y + 6.4, "OE", 4.6, lbl_col, Align::Center);
+
+        // Left control pin markings (DI, clock edge triangle, overlined Rst)
+        if !self.parallel_input {
+            d.text(-13.8, -10.3, "DI", 4.6, lbl_col, Align::TopLeft);
+            d.stroke_poly(
+                &[[-16.0, -2.4], [-12.6, 0.0], [-16.0, 2.4]],
+                ctx.pal.border,
+                0.85,
+                false,
+            );
+            d.line(-13.8, 5.2, -11.0, 5.2, lbl_col, 0.55);
+            d.text(-13.8, 5.8, "R", 4.6, lbl_col, Align::TopLeft);
+        }
+
+        // Right output bit indices
+        let b = self.bits.max(1);
+        let y0 = -(b as f64 * 4.0) + 4.0;
+        for i in 0..b {
+            let py = y0 + i as f64 * 8.0;
+            let idx = i.to_string();
+            d.text(13.8, py - 2.6, &idx, 4.4, lbl_col, Align::Right);
+        }
+
+        // Rotated chip title centered cleanly below OE and between the side pin labels
+        d.push(0.0, 4.0, -90.0, 1.0, 1.0);
+        d.text_bold(0.0, 0.0, "SHIFT REG", 5.2, ctx.pal.border, Align::Center);
+        d.pop();
+
         true
     }
 }
@@ -226,12 +281,15 @@ fn shift_reg_pins(id: &str, bits: usize, parallel_in: bool, bidirectional: bool)
         label: "Rst".into(),
         unused: false,
     });
-    // Top OE pin (active low)
+    // Top OE pin (active low): anchored dynamically to the chip's top edge
+    // so the stem always meets the top border with zero interior protrusion.
+    let body_h = (b as f64 * 8.0 + 8.0).max(72.0);
+    let top_y = -body_h * 0.5;
     pins.push(Pin {
         direction: Some(PinDirection::In),
         id: format!("{id}-in3"),
         item_id: id.to_string(),
-        local: Point::new(-8.0, -40.0),
+        local: Point::new(0.0, top_y - 8.0),
         angle: 90,
         length: 8.0,
         is_bus: false,
@@ -293,7 +351,7 @@ fn shift_reg_pins(id: &str, bits: usize, parallel_in: bool, bidirectional: bool)
     let y0 = -((b as f64) * 4.0) + 4.0;
     for i in 0..b {
         pins.push(Pin {
-            direction: Some(PinDirection::In),
+            direction: Some(PinDirection::Out),
             id: format!("{id}-out{i}"),
             item_id: id.to_string(),
             local: Point::new(24.0, y0 + (i as f64) * 8.0),

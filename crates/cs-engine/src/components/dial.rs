@@ -2,7 +2,7 @@
 
 use super::drawable::{Drawable, paint_dial};
 use super::prop_links;
-use super::props::{PropDef, PropError, PropUpdate, PropValue, expect_float};
+use super::props::{PropDef, PropError, PropUpdate, PropValue, expect_bool, expect_float};
 use super::{CompPin, Component, ComponentChange, Dialed, Stampable};
 use crate::canvas::Rect;
 use crate::canvas::draw::{Draw, PaintCtx};
@@ -14,13 +14,14 @@ const DEFAULT_MIN: f64 = 0.0;
 const DEFAULT_MAX: f64 = 999.0;
 const DEFAULT_STEP: f64 = 1.0;
 
-/// Rotary control dial.
+/// Rotary control dial (or linear slider when `slider` is true).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dial {
     pub value: f64,
     pub min_val: f64,
     pub max_val: f64,
     pub step: f64,
+    pub slider: bool,
 }
 
 impl crate::canvas::Item {
@@ -38,6 +39,7 @@ impl Default for Dial {
             min_val: DEFAULT_MIN,
             max_val: DEFAULT_MAX,
             step: DEFAULT_STEP,
+            slider: false,
         }
     }
 }
@@ -102,6 +104,14 @@ impl Dial {
     }
     fn set_step(&mut self, v: PropValue) -> Result<(), PropError> {
         self.step = expect_float("Step", v)?;
+        Ok(())
+    }
+
+    fn get_slider(&self) -> PropValue {
+        PropValue::Bool(self.slider)
+    }
+    fn set_slider(&mut self, v: PropValue) -> Result<(), PropError> {
+        self.slider = expect_bool("Slider", v)?;
         Ok(())
     }
 }
@@ -182,6 +192,8 @@ impl Component for Dial {
                 Dial::set_step,
             )
             .with_info("Step increment per dial tick or scroll."),
+            PropDef::bool("Slider", "Slider", Dial::get_slider, Dial::set_slider)
+                .with_info("Display as a linear slider instead of a rotary dial."),
         ];
         PROPS
     }
@@ -191,7 +203,11 @@ impl Component for Dial {
     }
 
     fn body(&self) -> Rect {
-        Rect::new(-16.0, -16.0, 32.0, 32.0)
+        if self.slider {
+            Rect::new(-12.0, -18.0, 24.0, 12.0)
+        } else {
+            Rect::new(-16.0, -16.0, 32.0, 32.0)
+        }
     }
 
     fn interact_toggle(&mut self, _local: crate::canvas::Point) -> bool {
@@ -204,8 +220,12 @@ impl Component for Dial {
     }
 
     fn interact_wheel(&mut self, local: crate::canvas::Point, delta: f64) -> bool {
-        let r = local.x.hypot(local.y);
-        if r <= 14.0 {
+        let hit = if self.slider {
+            self.body().contains_point(local)
+        } else {
+            local.x.hypot(local.y) <= 14.0
+        };
+        if hit {
             let step_size = if self.step > 0.0 {
                 self.step
             } else {
@@ -274,7 +294,50 @@ impl Stampable for Dial {
 
 impl Drawable for Dial {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
-        paint_dial(d, ctx.pal, self.value, self.min_val, self.max_val);
+        if self.slider {
+            let cy = -12.0;
+            let norm = self.wiper();
+            let track_x = -10.0;
+            let track_w = 20.0;
+            let hx = track_x + norm * track_w;
+
+            // Recessed housing + track groove
+            d.fill_round_rect(-12.0, cy - 5.5, 24.0, 11.0, 2.5, ctx.pal.body.fade(0.45));
+            d.stroke_round_rect(
+                -12.0,
+                cy - 5.5,
+                24.0,
+                11.0,
+                2.5,
+                ctx.pal.border.fade(0.65),
+                0.75,
+            );
+            d.fill_round_rect(
+                track_x,
+                cy - 1.4,
+                track_w,
+                2.8,
+                1.4,
+                ctx.pal.border.fade(0.28),
+            );
+            if norm > 0.01 {
+                d.fill_round_rect(
+                    track_x,
+                    cy - 1.4,
+                    (hx - track_x).max(2.8),
+                    2.8,
+                    1.4,
+                    ctx.pal.pin_open_high.fade(0.75),
+                );
+            }
+
+            // Sliding thumb cap with grip line
+            d.fill_round_rect(hx - 2.3, cy - 4.0, 4.6, 8.0, 1.3, ctx.pal.body);
+            d.stroke_round_rect(hx - 2.3, cy - 4.0, 4.6, 8.0, 1.3, ctx.pal.border, 0.85);
+            d.line(hx, cy - 1.9, hx, cy + 1.9, ctx.pal.border.fade(0.55), 0.6);
+        } else {
+            paint_dial(d, ctx.pal, self.value, self.min_val, self.max_val);
+        }
         true
     }
 }

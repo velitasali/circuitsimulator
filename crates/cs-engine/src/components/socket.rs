@@ -7,7 +7,7 @@ use crate::canvas::Rect;
 use crate::canvas::draw::{Draw, PaintCtx};
 use crate::elements::Kind;
 use crate::matrix::CircMatrix;
-use crate::theme::{COMPONENT_BORDER_WIDTH, COMPONENT_FILL_ALPHA};
+use crate::theme::COMPONENT_BORDER_WIDTH;
 
 const MIN_PINS: i64 = 1;
 const MAX_PINS: i64 = 64;
@@ -82,16 +82,16 @@ impl Component for Socket {
                 -8.0,
                 y0 + (i as f64) * 8.0,
                 180,
-                8.0,
+                4.0,
             ));
         }
         for i in 0..n {
             pins.push(CompPin::new(
                 format!("-pin{}", i + n),
-                0.0,
+                8.0,
                 y0 + (i as f64) * 8.0,
-                90,
-                1.0,
+                0,
+                4.0,
             ));
         }
         pins
@@ -111,26 +111,41 @@ impl Drawable for Socket {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
         let n = self.pins_count.max(1);
         let h = 8.0 * n as f64;
-        d.fill_rect(
+        let top = -h / 2.0;
+
+        // Rounded opaque plastic shroud with a subtle darker tint so the female
+        // housing reads distinctly against the canvas.
+        d.fill_round_rect(-4.0, top, 8.0, h, 1.4, ctx.pal.body);
+        d.fill_round_rect(-4.0, top, 8.0, h, 1.4, ctx.pal.border.fade(0.14));
+        d.stroke_round_rect(
             -4.0,
-            -h / 2.0,
+            top,
             8.0,
             h,
-            ctx.pal.body.fade(COMPONENT_FILL_ALPHA),
-        );
-        d.stroke_rect(
-            -4.0,
-            -h / 2.0,
-            8.0,
-            h,
+            1.4,
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
+
         let y0 = -4.0 * (n as f64 - 1.0);
         for i in 0..n {
             let py = y0 + i as f64 * 8.0;
-            d.fill_rect(-2.4, py - 2.8, 4.8, 5.6, ctx.pal.body.fade(0.8));
-            d.stroke_rect(-2.4, py - 2.8, 4.8, 5.6, ctx.pal.border, 0.5);
+            if i > 0 {
+                let ly = top + i as f64 * 8.0;
+                d.line(-3.4, ly, 3.4, ly, ctx.pal.border.fade(0.24), 0.6);
+            }
+            // Recessed square female receptacle opening with subtle inner depth pocket.
+            d.fill_round_rect(-2.15, py - 2.15, 4.3, 4.3, 0.65, ctx.pal.body);
+            d.fill_round_rect(-1.05, py - 1.05, 2.1, 2.1, 0.3, ctx.pal.border.fade(0.24));
+            d.stroke_round_rect(
+                -2.15,
+                py - 2.15,
+                4.3,
+                4.3,
+                0.65,
+                ctx.pal.border.fade(0.82),
+                0.8,
+            );
         }
         true
     }

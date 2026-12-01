@@ -148,24 +148,21 @@ use crate::theme::COMPONENT_BORDER_WIDTH;
 
 impl Drawable for ElCapacitor {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
-        d.fill_rect(-3.5, -6.0, 1.0, 12.0, ctx.pal.border);
-        d.fill_rect(2.5, -6.0, 1.0, 12.0, ctx.pal.border);
         d.line(
-            -9.5,
-            -6.0,
-            -4.5,
-            -6.0,
+            -3.0,
+            -5.5,
+            -3.0,
+            5.5,
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
-        d.line(
-            -7.0,
-            -8.5,
-            -7.0,
-            -3.5,
-            ctx.pal.border,
-            COMPONENT_BORDER_WIDTH,
-        );
+        d.line(3.0, -5.5, 3.0, 5.5, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+        let cx = -7.2;
+        let cy = -4.2;
+        let arm = 1.7;
+        let stroke = COMPONENT_BORDER_WIDTH * 0.9;
+        d.line(cx - arm, cy, cx + arm, cy, ctx.pal.border, stroke);
+        d.line(cx, cy - arm, cx, cy + arm, ctx.pal.border, stroke);
         true
     }
 }

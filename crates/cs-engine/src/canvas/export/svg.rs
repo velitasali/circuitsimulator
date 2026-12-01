@@ -1,9 +1,9 @@
+use std::f64::consts::{PI, TAU};
 use std::fmt::Write as _;
 
 use image::ImageEncoder;
 use image::codecs::png::PngEncoder;
 
-use super::arc;
 use super::text;
 use crate::canvas::draw::{self, Align, Color, Draw, TextStyle};
 use crate::canvas::geom::Rect;
@@ -310,8 +310,37 @@ impl Draw for Svg {
     }
 
     fn arc(&mut self, cx: f64, cy: f64, r: f64, a0: f64, a1: f64, c: Color, width: f64) {
-        let pts = arc::arc_pts(cx, cy, r, a0, a1);
-        self.polyline(&pts, c, width, false);
+        if r <= 0.0 || !cx.is_finite() || !cy.is_finite() || !a0.is_finite() || !a1.is_finite() {
+            return;
+        }
+        let sweep = a1 - a0;
+        if sweep.abs() < 1e-6 {
+            return;
+        }
+        if sweep.abs() >= TAU - 1e-6 {
+            self.stroke_circle(cx, cy, r, c, width);
+            return;
+        }
+        let x0 = cx + r * a0.cos();
+        let y0 = cy + r * a0.sin();
+        let x1 = cx + r * a1.cos();
+        let y1 = cy + r * a1.sin();
+        let large_arc = i32::from(sweep.abs() > PI);
+        let sweep_flag = i32::from(sweep > 0.0);
+        let _ = write!(
+            self.out,
+            "<path d=\"M {} {} A {} {} 0 {} {} {} {}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"round\"/>\n",
+            f(x0),
+            f(y0),
+            f(r),
+            f(r),
+            large_arc,
+            sweep_flag,
+            f(x1),
+            f(y1),
+            c.css(),
+            f(width)
+        );
     }
 
     fn text(&mut self, x: f64, y: f64, s: &str, size: f64, c: Color, align: Align) {

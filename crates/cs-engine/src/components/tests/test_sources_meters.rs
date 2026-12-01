@@ -16,12 +16,12 @@ fn test_battery_and_ground() {
     assert_eq!(pins_bat.len(), 2, "Battery has 2 terminal pins (+ and -)");
     let rec_bat = record_part_paint(&Part::Battery(bat));
     assert!(rec_bat.is_all_finite());
-    // Battery draws parallel plate lines using fill_rect
+    // Battery draws rounded parallel plate lines
     assert!(
         rec_bat
             .ops
             .iter()
-            .any(|op| matches!(op, DrawOp::FillRect { .. }))
+            .any(|op| matches!(op, DrawOp::Line { .. }))
     );
 
     let gnd = Ground::default();

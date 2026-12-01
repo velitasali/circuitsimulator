@@ -3,12 +3,13 @@
 use std::sync::{Arc, OnceLock};
 
 use super::draw;
-use super::export::arc;
 use super::export::paint;
 use super::export::text;
 use super::{Align, Canvas, Color, Draw, ImageBuf, PaintCtx, Palette, Point, Rect, TextStyle};
 use skrifa::{FontRef, GlyphId, MetadataProvider, instance::LocationRef, instance::Size};
-use vello::kurbo::{Affine, BezPath, Circle, Ellipse, Rect as KRect, RoundedRect, Shape, Stroke};
+use vello::kurbo::{
+    Affine, Arc as KArc, BezPath, Circle, Ellipse, Rect as KRect, RoundedRect, Shape, Stroke,
+};
 use vello::peniko::{Blob, Fill, Font, Image, ImageFormat, ImageQuality, Mix};
 use vello::{Glyph, Scene};
 
@@ -367,8 +368,15 @@ impl Draw for VelloDraw<'_> {
     }
 
     fn arc(&mut self, cx: f64, cy: f64, r: f64, a0: f64, a1: f64, c: Color, width: f64) {
-        let pts = arc::arc_pts(cx, cy, r, a0, a1);
-        self.polyline(&pts, c, width, false);
+        if r <= 0.0 || !cx.is_finite() || !cy.is_finite() || !a0.is_finite() || !a1.is_finite() {
+            return;
+        }
+        let sweep = a1 - a0;
+        if sweep.abs() < 1e-6 {
+            return;
+        }
+        let arc = KArc::new((cx, cy), (r, r), a0, sweep, 0.0);
+        self.stroke_shape(&arc, c, width, false);
     }
 
     fn text(&mut self, x: f64, y: f64, s: &str, size: f64, c: Color, align: Align) {

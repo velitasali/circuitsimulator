@@ -115,41 +115,74 @@ pub trait Drawable {
 }
 
 pub fn paint_dial(d: &mut dyn Draw, pal: &Palette, val: f64, min_val: f64, max_val: f64) {
-    let r_track = 13.0;
+    let start_deg = 135.0_f64;
+    let sweep_deg = 270.0_f64;
+    let r_track = 11.2;
+    let r_knob = 8.4;
+
+    let span = (max_val - min_val).abs().max(1e-6);
+    let lo = min_val.min(max_val);
+    let norm = ((val - lo) / span).clamp(0.0, 1.0);
+
+    // Subtle 270° background track arc and active progress arc.
     d.arc(
         0.0,
         0.0,
         r_track,
-        135.0_f64.to_radians(),
-        405.0_f64.to_radians(),
-        pal.border.fade(0.6),
-        1.0,
+        start_deg.to_radians(),
+        (start_deg + sweep_deg).to_radians(),
+        pal.border.fade(0.28),
+        1.1,
     );
-    for &deg in &[135.0, 202.5, 270.0, 337.5, 405.0] {
-        let rad = (deg as f64).to_radians();
-        let c = rad.cos();
-        let s = rad.sin();
-        d.line(
-            (r_track - 1.5) * c,
-            (r_track - 1.5) * s,
-            (r_track + 1.5) * c,
-            (r_track + 1.5) * s,
-            pal.border.fade(0.7),
-            1.0,
+    if norm > 0.005 {
+        d.arc(
+            0.0,
+            0.0,
+            r_track,
+            start_deg.to_radians(),
+            (start_deg + norm * sweep_deg).to_radians(),
+            pal.border.fade(0.85),
+            1.35,
         );
     }
-    d.fill_circle(0.0, 0.0, 10.0, pal.body.fade(0.5));
-    d.stroke_circle(0.0, 0.0, 10.0, pal.border, COMPONENT_BORDER_WIDTH);
-    let span = (max_val - min_val).max(1e-6);
-    let norm = ((val - min_val) / span).clamp(0.0, 1.0);
-    let angle = (norm * 270.0 - 225.0).to_radians();
+
+    // Major and minor ticks positioned radially outside the track so they never
+    // cross or muddy the arc.
+    let tick_count = 8;
+    for i in 0..=tick_count {
+        let deg = start_deg + sweep_deg * (i as f64 / tick_count as f64);
+        let rad = deg.to_radians();
+        let c = rad.cos();
+        let s = rad.sin();
+        let is_major = i % 2 == 0;
+        let (r0, r1, alpha, width) = if is_major {
+            (12.4, 13.6, 0.80, 0.90)
+        } else {
+            (12.5, 13.2, 0.45, 0.65)
+        };
+        d.line(
+            r0 * c,
+            r0 * s,
+            r1 * c,
+            r1 * s,
+            pal.border.fade(alpha),
+            width,
+        );
+    }
+
+    // Knob body, center hub, and indicator needle.
+    d.fill_circle(0.0, 0.0, r_knob, pal.body.fade(0.6));
+    d.stroke_circle(0.0, 0.0, r_knob, pal.border, COMPONENT_BORDER_WIDTH);
+    d.fill_circle(0.0, 0.0, 1.1, pal.border.fade(0.45));
+
+    let angle = (start_deg + norm * sweep_deg).to_radians();
     d.line(
-        2.0 * angle.cos(),
-        2.0 * angle.sin(),
-        8.5 * angle.cos(),
-        8.5 * angle.sin(),
+        2.2 * angle.cos(),
+        2.2 * angle.sin(),
+        6.8 * angle.cos(),
+        6.8 * angle.sin(),
         pal.border,
-        COMPONENT_BORDER_WIDTH * 1.5,
+        COMPONENT_BORDER_WIDTH * 1.4,
     );
 }
 
@@ -173,50 +206,9 @@ pub fn paint_var_source_body(
         COMPONENT_BORDER_WIDTH,
     );
 
-    let cy = -8.0;
-    let r_track = 13.0;
-    d.arc(
-        0.0,
-        cy,
-        r_track,
-        135.0_f64.to_radians(),
-        405.0_f64.to_radians(),
-        pal.border.fade(0.6),
-        1.0,
-    );
-    for &deg in &[135.0, 202.5, 270.0, 337.5, 405.0] {
-        let rad = (deg as f64).to_radians();
-        let c = rad.cos();
-        let s = rad.sin();
-        d.line(
-            (r_track - 1.5) * c,
-            cy + (r_track - 1.5) * s,
-            (r_track + 1.5) * c,
-            cy + (r_track + 1.5) * s,
-            pal.border.fade(0.7),
-            1.0,
-        );
-    }
-    d.fill_circle(
-        0.0,
-        cy,
-        10.0,
-        pal.body.fade(crate::theme::COMPONENT_FILL_ALPHA),
-    );
-    d.stroke_circle(0.0, cy, 10.0, pal.border, COMPONENT_BORDER_WIDTH);
-
-    let span = (max_val - min_val).abs().max(1e-6);
-    let lo = min_val.min(max_val);
-    let norm = ((val - lo) / span).clamp(0.0, 1.0);
-    let angle = (norm * 270.0 - 225.0).to_radians();
-    d.line(
-        2.0 * angle.cos(),
-        cy + 2.0 * angle.sin(),
-        8.5 * angle.cos(),
-        cy + 8.5 * angle.sin(),
-        pal.border,
-        COMPONENT_BORDER_WIDTH * 1.5,
-    );
+    d.push(0.0, -8.0, 0.0, 1.0, 1.0);
+    paint_dial(d, pal, val, min_val, max_val);
+    d.pop();
 
     let btn_bg = if running {
         pal.body.fade(0.6)
@@ -1326,7 +1318,7 @@ pub fn paint_dip_package_with_bg(
         }
     }
 
-    if !label.is_empty() {
+    if !label.is_empty() && background.is_none() {
         let color = if logic_symbol {
             crate::canvas::draw::parse_hex("#878778")
         } else {

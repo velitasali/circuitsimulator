@@ -111,21 +111,30 @@ impl Drawable for VoltReg {
             -8.0,
             22.0,
             16.0,
-            1.0,
+            2.0,
             ctx.pal.body.fade(COMPONENT_FILL_ALPHA),
         );
+        // Subtle top package tab strip (evoking a TO-220 / 78xx regulator silhouette)
+        d.fill_round_rect(-10.2, -7.2, 20.4, 2.8, 1.0, ctx.pal.border.fade(0.12));
         d.stroke_round_rect(
             -11.0,
             -8.0,
             22.0,
             16.0,
-            1.0,
+            2.0,
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
-        d.text(-8.0, -7.0, "I", 7.0, ctx.pal.border, Align::TopLeft);
-        d.text(3.0, -7.0, "O", 7.0, ctx.pal.border, Align::TopLeft);
-        d.text(-2.0, 1.0, "R", 7.0, ctx.pal.border, Align::TopLeft);
+
+        // Pin labels cleanly aligned with left (-11, 0), right (+11, 0), and bottom (0, +8) pins
+        d.text_bold(-7.6, 0.0, "I", 5.4, ctx.pal.border, Align::Center);
+        d.text_bold(7.4, 0.0, "O", 5.4, ctx.pal.border, Align::Center);
+        d.text_bold(0.0, 4.4, "R", 5.0, ctx.pal.border, Align::Center);
+
+        // Subtle regulation flow arrow between I and O
+        let flow = ctx.pal.border.fade(0.45);
+        d.line(-3.6, -1.6, 2.6, -1.6, flow, 0.7);
+        d.fill_poly(&[[3.8, -1.6], [1.6, -3.0], [1.6, -0.2]], flow);
         true
     }
 }

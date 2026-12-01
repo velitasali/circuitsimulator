@@ -143,7 +143,7 @@ use crate::theme::{COMPONENT_BORDER_WIDTH, COMPONENT_FILL_ALPHA};
 
 impl super::drawable::Drawable for SR04 {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
-        // Outer PCB Board (168x72)
+        // Outer PCB Board (168x72: x in [-80, 88], y in [-32, 40])
         d.fill_round_rect(
             -80.0,
             -32.0,
@@ -162,10 +162,26 @@ impl super::drawable::Drawable for SR04 {
             COMPONENT_BORDER_WIDTH,
         );
 
-        // Header Title
-        d.text(4.0, -26.0, "HC-SR04", 8.0, ctx.pal.border, Align::Center);
+        // PCB corner mounting holes (top-left reserved for the -inpin label)
+        for (mx, my) in [(82.0, -26.0), (-74.0, 34.0), (82.0, 34.0)] {
+            d.fill_circle(mx, my, 2.1, ctx.pal.border.fade(0.14));
+            d.stroke_circle(mx, my, 2.1, ctx.pal.border.fade(0.55), 0.7);
+        }
+        d.text(
+            -76.5,
+            -26.4,
+            "IN",
+            4.8,
+            ctx.pal.border.fade(0.65),
+            Align::TopLeft,
+        );
 
-        // Distance Readout (reflects active In-pin distance when running without slider)
+        // Header Title & classic horizontal 4 MHz crystal silhouette
+        d.text_bold(4.0, -24.0, "HC-SR04", 7.5, ctx.pal.border, Align::Center);
+        d.fill_round_rect(-7.5, -15.5, 23.0, 6.4, 3.2, ctx.pal.border.fade(0.10));
+        d.stroke_round_rect(-7.5, -15.5, 23.0, 6.4, 3.2, ctx.pal.border.fade(0.45), 0.7);
+
+        // Recessed Distance Readout (reflects active In-pin distance when running without slider)
         let reading_text = ctx
             .canvas
             .readings()
@@ -180,28 +196,82 @@ impl super::drawable::Drawable for SR04 {
                 &fallback
             }
         };
-        d.text(4.0, -14.0, dist_str, 9.0, ctx.pal.border, Align::Center);
+        d.fill_round_rect(-17.0, -5.0, 42.0, 15.0, 2.5, ctx.pal.border.fade(0.07));
+        d.stroke_round_rect(-17.0, -5.0, 42.0, 15.0, 2.5, ctx.pal.border.fade(0.32), 0.7);
+        d.text_bold(4.0, 2.6, dist_str, 8.2, ctx.pal.border, Align::Center);
 
-        // Transmitter Cylinder (T) at (-66, -16, 44, 44) => center (-44, 6), radius 22
-        d.fill_circle(-44.0, 6.0, 22.0, ctx.pal.body.fade(0.8));
-        d.stroke_circle(-44.0, 6.0, 22.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-        d.text(-44.0, 6.0, "T", 12.0, ctx.pal.border, Align::Center);
+        // Twin ultrasonic transducer barrels (T & R) with metallic mesh grille
+        let cy = 3.5;
+        let r_outer = 20.5;
+        let r_inner = 17.0;
+        let mesh_col = ctx.pal.border.fade(0.16);
+        for (cx, lbl) in [(-44.0, "T"), (52.0, "R")] {
+            d.fill_circle(cx, cy, r_outer, ctx.pal.body.fade(0.85));
+            d.stroke_circle(
+                cx,
+                cy,
+                r_outer,
+                ctx.pal.border,
+                COMPONENT_BORDER_WIDTH * 1.1,
+            );
+            d.stroke_circle(cx, cy, r_inner, ctx.pal.border.fade(0.45), 0.75);
 
-        // Receiver Cylinder (R) at (30, -16, 44, 44) => center (52, 6), radius 22
-        d.fill_circle(52.0, 6.0, 22.0, ctx.pal.body.fade(0.8));
-        d.stroke_circle(52.0, 6.0, 22.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-        d.text(52.0, 6.0, "R", 12.0, ctx.pal.border, Align::Center);
+            // Acoustic mesh cross-hatch lines clipped mathematically to r_inner
+            for offset in [-10.0_f64, -5.0, 0.0, 5.0, 10.0] {
+                let half = (r_inner * r_inner - offset * offset).max(0.0).sqrt();
+                d.line(
+                    cx - half,
+                    cy + offset,
+                    cx + half,
+                    cy + offset,
+                    mesh_col,
+                    0.55,
+                );
+                d.line(
+                    cx + offset,
+                    cy - half,
+                    cx + offset,
+                    cy + half,
+                    mesh_col,
+                    0.55,
+                );
+            }
 
-        // Interactive Distance Adjustment Slider
+            // Center acoustic cone cap + T/R badge
+            d.fill_circle(cx, cy, 6.8, ctx.pal.body.fade(0.92));
+            d.stroke_circle(cx, cy, 6.8, ctx.pal.border.fade(0.45), 0.75);
+            d.text_bold(cx, cy, lbl, 9.0, ctx.pal.border, Align::Center);
+        }
+
+        // Interactive Distance Adjustment Slider (or clean bottom pin silkscreen when hidden)
         if self.use_slider {
-            // Slider track
-            d.fill_round_rect(-34.0, 29.5, 76.0, 3.0, 1.5, ctx.pal.border.fade(0.4));
-
-            // Slider handle
+            let track_x = -34.0;
+            let track_w = 76.0;
             let frac = ((self.distance - 0.02) / 3.98).clamp(0.0, 1.0);
-            let hx = -34.0 + frac * 76.0;
-            d.fill_circle(hx, 31.0, 4.0, ctx.pal.pin_open_high);
-            d.stroke_circle(hx, 31.0, 4.0, ctx.pal.border, 1.0);
+            let hx = track_x + frac * track_w;
+
+            // Recessed track + active fill
+            d.fill_round_rect(track_x, 29.5, track_w, 3.0, 1.5, ctx.pal.border.fade(0.22));
+            if frac > 0.01 {
+                d.fill_round_rect(
+                    track_x,
+                    29.5,
+                    (hx - track_x).max(3.0),
+                    3.0,
+                    1.5,
+                    ctx.pal.pin_open_high.fade(0.75),
+                );
+            }
+
+            // Crisp ringed slider handle
+            d.fill_circle(hx, 31.0, 3.8, ctx.pal.body);
+            d.stroke_circle(hx, 31.0, 3.8, ctx.pal.border, 0.95);
+            d.fill_circle(hx, 31.0, 1.7, ctx.pal.pin_open_high);
+        } else {
+            let pin_lbl_col = ctx.pal.border.fade(0.6);
+            for (px, lbl) in [(-8.0, "V"), (0.0, "T"), (8.0, "E"), (16.0, "G")] {
+                d.text(px, 34.5, lbl, 4.8, pin_lbl_col, Align::Center);
+            }
         }
 
         true

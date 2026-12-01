@@ -108,7 +108,8 @@ impl SubPackage {
         if let Some(d) = extra_dir {
             dirs.push(d);
         }
-        self.background_pixmap = decode_package_background(&self.package.background, &dirs);
+        self.background_pixmap = decode_package_background(&self.package.background, &dirs)
+            .or_else(|| decode_package_background(&self.package.bckgnd_data, &[]));
         self.background_pixmap.is_some()
     }
 

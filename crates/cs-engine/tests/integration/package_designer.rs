@@ -57,6 +57,7 @@ fn test_package_xml_generation_and_roundtrip() {
         custom_color: true,
         bckgndcolor: "#1e1e2e".to_string(),
         background: "atmega.png".to_string(),
+        bckgnd_data: String::new(),
         package_file: "ATmega328P.package".to_string(),
         pins: Vec::new(),
     };

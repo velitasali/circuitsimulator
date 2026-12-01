@@ -60,9 +60,23 @@ use crate::theme::COMPONENT_BORDER_WIDTH;
 
 impl Drawable for Ground {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
-        d.fill_rect(-6.6, -8.5, 13.2, COMPONENT_BORDER_WIDTH, ctx.pal.border);
-        d.fill_rect(-4.3, -4.5, 8.6, COMPONENT_BORDER_WIDTH, ctx.pal.border);
-        d.fill_rect(-1.9, -0.5, 3.8, COMPONENT_BORDER_WIDTH, ctx.pal.border);
+        d.line(
+            -6.1,
+            -8.0,
+            6.1,
+            -8.0,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+        d.line(
+            -3.8,
+            -4.0,
+            3.8,
+            -4.0,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+        d.line(-1.4, 0.0, 1.4, 0.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
         true
     }
 }

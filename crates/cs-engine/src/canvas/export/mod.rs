@@ -3,7 +3,6 @@
 //! Raster formats record the same Vello scene as the window and read the
 //! frame back. SVG stays vectors.
 
-pub(crate) mod arc;
 pub mod paint;
 pub mod svg;
 pub mod text;

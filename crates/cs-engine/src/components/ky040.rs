@@ -246,47 +246,46 @@ impl Drawable for KY040 {
         );
         d.text(-16.0, -22.0, "ENCODER", 6.0, ctx.pal.border, Align::TopLeft);
 
-        let r_track = 15.0;
-        d.arc(
-            0.0,
-            0.0,
-            r_track,
-            135.0_f64.to_radians(),
-            405.0_f64.to_radians(),
-            ctx.pal.border.fade(0.6),
-            1.0,
-        );
-        for &deg in &[135.0, 180.0, 225.0, 270.0, 315.0, 360.0, 405.0] {
-            let rad = (deg as f64).to_radians();
+        let r_track = 12.8;
+        d.stroke_circle(0.0, 0.0, r_track, ctx.pal.border.fade(0.28), 1.0);
+        for i in 0..12 {
+            let rad = (i as f64 * 30.0).to_radians();
             let c = rad.cos();
             let s = rad.sin();
+            let is_major = i % 3 == 0;
+            let (r0, r1, alpha, width) = if is_major {
+                (13.9, 15.2, 0.80, 0.90)
+            } else {
+                (14.0, 14.8, 0.45, 0.65)
+            };
             d.line(
-                (r_track - 1.5) * c,
-                (r_track - 1.5) * s,
-                (r_track + 1.5) * c,
-                (r_track + 1.5) * s,
-                ctx.pal.border.fade(0.7),
-                1.0,
+                r0 * c,
+                r0 * s,
+                r1 * c,
+                r1 * s,
+                ctx.pal.border.fade(alpha),
+                width,
             );
         }
 
         let knob_fill = if self.btn_closed {
             ctx.pal.pin_open_high.fade(0.7)
         } else {
-            ctx.pal.body.fade(0.5)
+            ctx.pal.body.fade(0.6)
         };
-        d.fill_circle(0.0, 0.0, 12.0, knob_fill);
-        d.stroke_circle(0.0, 0.0, 12.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+        d.fill_circle(0.0, 0.0, 10.2, knob_fill);
+        d.stroke_circle(0.0, 0.0, 10.2, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+        d.fill_circle(0.0, 0.0, 1.2, ctx.pal.border.fade(0.45));
 
         let step_deg = 360.0 / (self.steps.max(1) as f64);
         let angle = (self.dial_val as f64 * step_deg - 90.0).to_radians();
         d.line(
-            2.0 * angle.cos(),
-            2.0 * angle.sin(),
-            10.0 * angle.cos(),
-            10.0 * angle.sin(),
+            2.2 * angle.cos(),
+            2.2 * angle.sin(),
+            8.4 * angle.cos(),
+            8.4 * angle.sin(),
             ctx.pal.border,
-            COMPONENT_BORDER_WIDTH * 1.5,
+            COMPONENT_BORDER_WIDTH * 1.4,
         );
         true
     }

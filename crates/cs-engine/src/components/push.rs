@@ -148,8 +148,9 @@ impl Component for Push {
         };
         const CHECKED: PropDef<Push> = {
             let mut p = PropDef::bool("Checked", "Pressed", Push::get_checked, Push::set_checked)
-                .with_info("Initial contact / toggle state.");
+                .with_info("Live momentary contact state.");
             p.persist = false;
+            p.show_by_default = false;
             p
         };
         static PROPS: &[PropDef<Push>] = &[
@@ -367,53 +368,68 @@ impl Drawable for Push {
         }
 
         // Bare schematic push-button symbol (ShowButton = false, off-board, no key).
+        let plate_y_of = |y: f64| -> f64 {
+            if self.norm_close {
+                if self.pressed { y + 5.0 } else { y + 1.5 }
+            } else if self.pressed {
+                y - 1.5
+            } else {
+                y - 4.4
+            }
+        };
+
+        // Mechanical linkage between poles when multi-pole.
+        if p > 1 {
+            let bot_plate_y = plate_y_of(0.0);
+            let top_plate_y = plate_y_of(-16.0 * (p - 1) as f64);
+            d.polyline(
+                &[[0.0, bot_plate_y], [0.0, top_plate_y]],
+                ctx.pal.border.fade(0.6),
+                0.85,
+                true,
+            );
+        }
+
+        // Plunger stem and tactile cap above the topmost pole.
+        let top_y = -16.0 * (p - 1) as f64;
+        let top_plate_y = plate_y_of(top_y);
+        let cap_y = if self.norm_close {
+            if self.pressed {
+                top_y - 2.4
+            } else {
+                top_y - 5.9
+            }
+        } else {
+            top_plate_y - 3.2
+        };
+        d.line(
+            0.0,
+            top_plate_y,
+            0.0,
+            cap_y,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+        d.fill_round_rect(-4.6, cap_y - 1.5, 9.2, 2.2, 1.0, ctx.pal.body);
+        d.stroke_round_rect(-4.6, cap_y - 1.5, 9.2, 2.2, 1.0, ctx.pal.border, 0.9);
+
         for i in 0..p {
             let y = -16.0 * i as f64;
-            d.fill_circle(-10.0, y, 1.3, ctx.pal.border);
-            d.fill_circle(10.0, y, 1.3, ctx.pal.border);
-            let (plate_y, cap_y) = if self.norm_close {
-                if self.pressed {
-                    (y + 5.0, y - 2.5)
-                } else {
-                    (y + 1.2, y - 5.5)
-                }
-            } else if self.pressed {
-                (y - 1.2, y - 5.0)
-            } else {
-                (y - 4.5, y - 8.0)
-            };
+            let plate_y = plate_y_of(y);
+            // Contact bridge bar.
             d.line(
                 -10.0,
                 plate_y,
                 10.0,
                 plate_y,
                 ctx.pal.border,
-                COMPONENT_BORDER_WIDTH,
+                COMPONENT_BORDER_WIDTH * 1.35,
             );
-            d.line(
-                0.0,
-                plate_y,
-                0.0,
-                cap_y,
-                ctx.pal.border,
-                COMPONENT_BORDER_WIDTH,
-            );
-            d.line(
-                -4.0,
-                cap_y,
-                4.0,
-                cap_y,
-                ctx.pal.border,
-                COMPONENT_BORDER_WIDTH,
-            );
-        }
-        if p > 1 {
-            d.polyline(
-                &[[0.0, 2.0], [0.0, -16.0 * (p - 1) as f64 - 4.0]],
-                ctx.pal.border,
-                1.0,
-                true,
-            );
+            // Hollow terminal contact rings.
+            for cx in [-10.0, 10.0] {
+                d.fill_circle(cx, y, 1.5, ctx.pal.body);
+                d.stroke_circle(cx, y, 1.5, ctx.pal.border, 0.95);
+            }
         }
         true
     }

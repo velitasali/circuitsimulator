@@ -168,55 +168,48 @@ impl Drawable for Mosfet {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
         d.fill_circle(2.0, 0.0, 14.0, ctx.pal.body.fade(COMPONENT_FILL_ALPHA));
         d.stroke_circle(2.0, 0.0, 14.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+
+        // Gate lead and crisp flat-ended gate plate.
         d.line(
             -12.0,
             0.0,
-            -4.0,
+            -4.8,
             0.0,
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
-        d.line(
-            -4.0,
-            -8.0,
-            -4.0,
-            8.0,
-            ctx.pal.border,
-            COMPONENT_BORDER_WIDTH,
-        );
-        d.line(0.0, -7.0, 8.0, -7.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-        d.line(0.0, 7.0, 8.0, 7.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-        d.line(
-            8.0,
-            -12.0,
-            8.0,
-            -7.0,
-            ctx.pal.border,
-            COMPONENT_BORDER_WIDTH,
-        );
-        d.line(8.0, 12.0, 8.0, 0.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-        if self.p_channel {
-            d.fill_poly(&[[7.0, 0.0], [3.0, -2.0], [3.0, 2.0]], ctx.pal.border);
-            d.line(0.0, 0.0, 3.0, 0.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-            d.line(7.0, 0.0, 8.0, 0.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-        } else {
-            d.fill_poly(&[[1.0, 0.0], [5.0, -2.0], [5.0, 2.0]], ctx.pal.border);
-            d.line(0.0, 0.0, 1.0, 0.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-            d.line(5.0, 0.0, 8.0, 0.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-        }
+        d.fill_rect(-5.4, -7.5, 1.2, 15.0, ctx.pal.border);
+
+        // Channel bar (continuous for depletion, 3 crisp islands for enhancement).
         if self.depletion {
-            d.line(
-                0.0,
-                -9.0,
-                0.0,
-                9.0,
-                ctx.pal.border,
-                COMPONENT_BORDER_WIDTH * 2.0,
-            );
+            d.fill_rect(-1.8, -8.5, 1.6, 17.0, ctx.pal.border);
         } else {
-            d.line(0.0, -9.0, 0.0, -5.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-            d.line(0.0, -2.0, 0.0, 2.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-            d.line(0.0, 5.0, 0.0, 9.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+            d.fill_rect(-1.8, -8.5, 1.6, 4.0, ctx.pal.border);
+            d.fill_rect(-1.8, -2.0, 1.6, 4.0, ctx.pal.border);
+            d.fill_rect(-1.8, 4.5, 1.6, 4.0, ctx.pal.border);
+        }
+
+        // Drain lead, source lead, and body/substrate tie.
+        d.polyline(
+            &[[-0.4, -6.5], [8.0, -6.5], [8.0, -12.5]],
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+            false,
+        );
+        d.line(-0.4, 6.5, 8.0, 6.5, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+        d.polyline(
+            &[[-0.4, 0.0], [8.0, 0.0], [8.0, 12.5]],
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+            false,
+        );
+        d.fill_circle(8.0, 6.5, 1.15, ctx.pal.border);
+
+        // Substrate polarity arrow with clear margins on both sides.
+        if self.p_channel {
+            d.fill_poly(&[[6.6, 0.0], [3.0, -1.9], [3.0, 1.9]], ctx.pal.border);
+        } else {
+            d.fill_poly(&[[0.4, 0.0], [4.0, -1.9], [4.0, 1.9]], ctx.pal.border);
         }
         true
     }

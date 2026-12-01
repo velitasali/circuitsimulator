@@ -330,6 +330,60 @@ fn splice_bus_keeps_bus() {
 }
 
 #[test]
+fn bus_trunk_pin_starts_bus_wire_and_rejects_signal_pin() {
+    let mut s = Scene::new();
+    let b1 = s.add_bus(0.0, 0.0);
+    let b2 = s.add_bus(80.0, 0.0);
+    s.add_default_resistor(40.0, 40.0);
+
+    let trunk_a = s
+        .item_by_id(&b1)
+        .unwrap()
+        .pins()
+        .into_iter()
+        .find(|p| p.id == format!("{b1}-ePin0"))
+        .unwrap();
+    let trunk_b = s
+        .item_by_id(&b2)
+        .unwrap()
+        .pins()
+        .into_iter()
+        .find(|p| p.id == format!("{b2}-ePin0"))
+        .unwrap();
+    let r_pin = s.hit_pin(Point::new(24.0, 40.0)).unwrap();
+
+    assert!(s.pin_is_bus(&trunk_a.id));
+    assert!(!s.pin_is_bus(&r_pin.id));
+    assert!(s.start_wire(&trunk_a, Point::new(0.0, 0.0)));
+    assert!(s.wires()[0].is_bus);
+    assert!(!s.close_wire(&r_pin, Point::new(24.0, 40.0)));
+    assert!(s.close_wire(&trunk_b, Point::new(80.0, 0.0)));
+    assert!(s.wires()[0].closed() && s.wires()[0].is_bus);
+}
+
+#[test]
+fn socket_and_header_expose_wirable_left_and_right_pins() {
+    let mut s = Scene::new();
+    let sock_id = s.add_socket(0.0, 0.0);
+    let hdr_id = s.add_header(80.0, 0.0);
+
+    // Default 8 pins => top row y0 = -4 * 7 = -28.0.
+    let sock_left = s.hit_pin(Point::new(-8.0, -28.0)).unwrap();
+    let sock_right = s.hit_pin(Point::new(8.0, -28.0)).unwrap();
+    assert_eq!(sock_left.id, format!("{sock_id}-pin0"));
+    assert_eq!(sock_right.id, format!("{sock_id}-pin8"));
+
+    let hdr_left = s.hit_pin(Point::new(72.0, -28.0)).unwrap();
+    let hdr_right = s.hit_pin(Point::new(88.0, -28.0)).unwrap();
+    assert_eq!(hdr_left.id, format!("{hdr_id}-pin0"));
+    assert_eq!(hdr_right.id, format!("{hdr_id}-pin8"));
+
+    assert!(s.start_wire(&sock_right, Point::new(8.0, -28.0)));
+    assert!(s.close_wire(&hdr_left, Point::new(72.0, -28.0)));
+    assert!(s.wires()[0].closed());
+}
+
+#[test]
 fn qemu_esp32_canvas_lifecycle() {
     let mut s = Scene::new();
     let id = s

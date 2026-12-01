@@ -3935,9 +3935,9 @@ fn phase6_visual_rects_cover_probe_text_shape_stroke_touchpad_and_ds1621() {
     assert!(tp_v.y <= tp_b.y - 6.0);
     assert!(tp_v.x + tp_v.w >= tp_b.x + tp_b.w + 6.0);
 
-    // DS1621 visual_rect covers the top orientation notch reaching y = -32.
+    // DS1621 top orientation notch curves inward inside the package body.
     let ds = DS1621::default();
-    assert!(ds.visual_rect().y <= -32.0);
+    assert_eq!(ds.visual_rect(), ds.body());
 }
 
 #[test]

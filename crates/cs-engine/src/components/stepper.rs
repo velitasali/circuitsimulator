@@ -258,25 +258,93 @@ impl Stampable for Stepper {
 
 impl Drawable for Stepper {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
-        d.fill_round_rect(-40.0, -40.0, 80.0, 80.0, 4.0, ctx.pal.body);
+        // NEMA-style square flange housing (80x80)
+        d.fill_round_rect(-40.0, -40.0, 80.0, 80.0, 5.0, ctx.pal.body.fade(0.55));
         d.stroke_round_rect(
             -40.0,
             -40.0,
             80.0,
             80.0,
-            4.0,
+            5.0,
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
-        d.text(0.0, -34.0, "STEPPER", 8.0, ctx.pal.border, Align::HCenter);
-        // Rotor disc
-        d.stroke_circle(0.0, 0.0, 24.0, ctx.pal.border, 1.0);
-        // Rotating shaft
-        d.push(0.0, 0.0, self.angle, 1.0, 1.0);
-        d.fill_circle(0.0, 0.0, 12.0, ctx.pal.body);
-        d.stroke_circle(0.0, 0.0, 12.0, ctx.pal.border, 1.5);
-        d.fill_round_rect(-2.0, -10.0, 4.0, 6.0, 1.0, ctx.pal.band);
+
+        // 4 corner counterbored mounting holes
+        for (mx, my) in [(-32.5, -32.5), (32.5, -32.5), (-32.5, 32.5), (32.5, 32.5)] {
+            d.stroke_circle(mx, my, 3.2, ctx.pal.border.fade(0.42), 0.7);
+            d.fill_circle(mx, my, 1.6, ctx.pal.border.fade(0.22));
+            d.stroke_circle(mx, my, 1.6, ctx.pal.border.fade(0.65), 0.65);
+        }
+
+        d.text_bold(0.0, -33.2, "STEPPER", 6.5, ctx.pal.border, Align::Center);
+
+        // Machined stator boss and radial degree scale (centered at y = 2.0 for breathing room below title)
+        let cy = 2.0;
+        d.fill_circle(0.0, cy, 26.5, ctx.pal.border.fade(0.06));
+        d.stroke_circle(0.0, cy, 26.5, ctx.pal.border.fade(0.55), 0.9);
+
+        for i in 0..16 {
+            let rad = (i as f64 * 22.5).to_radians();
+            let c = rad.cos();
+            let s = rad.sin();
+            let is_major = i % 4 == 0;
+            let (r0, r1, alpha, w) = if is_major {
+                (21.2, 25.0, 0.78, 0.9)
+            } else {
+                (22.2, 24.8, 0.35, 0.65)
+            };
+            d.line(
+                r0 * c,
+                cy + r0 * s,
+                r1 * c,
+                cy + r1 * s,
+                ctx.pal.border.fade(alpha),
+                w,
+            );
+        }
+
+        // Stator bore rim
+        d.stroke_circle(0.0, cy, 19.5, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+
+        // Rotating rotor disc, pole grooves, direction arrow, and center D-shaft
+        d.push(0.0, cy, self.angle, 1.0, 1.0);
+        d.fill_circle(0.0, 0.0, 16.0, ctx.pal.body.fade(0.85));
+        d.stroke_circle(0.0, 0.0, 16.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+
+        for deg in [0.0_f64, 90.0, 180.0, 270.0] {
+            let rad = deg.to_radians();
+            let c = rad.cos();
+            let s = rad.sin();
+            d.line(
+                12.5 * c,
+                12.5 * s,
+                15.6 * c,
+                15.6 * s,
+                ctx.pal.border.fade(0.35),
+                0.85,
+            );
+        }
+
+        // Crisp rotor pointer arrow along -Y (0° = straight up)
+        d.fill_poly(
+            &[[0.0, -14.8], [-2.8, -8.5], [2.8, -8.5]],
+            ctx.pal.pin_open_high,
+        );
+        d.stroke_poly(
+            &[[0.0, -14.8], [-2.8, -8.5], [2.8, -8.5]],
+            ctx.pal.border,
+            0.7,
+            true,
+        );
+
+        // Center machined shaft hub with keyway flat
+        d.fill_circle(0.0, 0.0, 6.2, ctx.pal.body);
+        d.stroke_circle(0.0, 0.0, 6.2, ctx.pal.border, 1.1);
+        d.line(-3.4, -4.4, 3.4, -4.4, ctx.pal.border.fade(0.65), 0.75);
+        d.fill_circle(0.0, 0.0, 1.5, ctx.pal.border.fade(0.45));
         d.pop();
+
         true
     }
 }

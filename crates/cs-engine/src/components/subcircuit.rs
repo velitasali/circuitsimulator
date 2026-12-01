@@ -157,7 +157,8 @@ impl Subcircuit {
         if let Some(d) = extra_dir {
             dirs.push(d);
         }
-        self.background_pixmap = decode_package_background(&self.package.background, &dirs);
+        self.background_pixmap = decode_package_background(&self.package.background, &dirs)
+            .or_else(|| decode_package_background(&self.package.bckgnd_data, &[]));
         self.background_pixmap.is_some()
     }
 
@@ -836,7 +837,12 @@ impl super::drawable::Drawable for Subcircuit {
             return true;
         }
         let clean_pkg = crate::package::clean_chip_label(&self.package.name);
-        let label = if !clean_pkg.is_empty() {
+        let is_generic_pkg = clean_pkg.eq_ignore_ascii_case("package")
+            || clean_pkg
+                .strip_prefix("Package-")
+                .or_else(|| clean_pkg.strip_prefix("package-"))
+                .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()));
+        let label = if !clean_pkg.is_empty() && !is_generic_pkg {
             clean_pkg
         } else if !self.device.is_empty() {
             &self.device

@@ -7,6 +7,7 @@ use crate::canvas::Rect;
 use crate::canvas::draw::{Draw, PaintCtx};
 use crate::elements::Kind;
 use crate::matrix::CircMatrix;
+use crate::theme::BUS_WIRE_WIDTH;
 
 const MIN_WIDTH: i64 = 1;
 const MAX_WIDTH: i64 = 64;
@@ -102,7 +103,61 @@ impl Drawable for Bus {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
         let lines = self.width.max(1);
         let h = ((lines - 1) as f64) * 8.0;
-        d.line(0.0, -h, 0.0, 0.0, ctx.pal.border, 3.0);
+
+        let scene = ctx.canvas.scene();
+        let bot_connected =
+            !ctx.item_id.is_empty() && scene.pin_connected(&format!("{}-ePin0", ctx.item_id));
+        let top_connected =
+            !ctx.item_id.is_empty() && scene.pin_connected(&format!("{}-busPinI", ctx.item_id));
+
+        // Main rounded bus trunk spine matching BUS_WIRE_WIDTH (stays visible as a compact bar when width == 1).
+        let half_w = BUS_WIRE_WIDTH * 0.5;
+        let (y_top, y_bot) = if lines == 1 {
+            (-3.2, 3.2)
+        } else {
+            (-h - half_w, half_w)
+        };
+        d.fill_round_rect(
+            -half_w,
+            y_top,
+            BUS_WIRE_WIDTH,
+            y_bot - y_top,
+            half_w,
+            ctx.pal.border,
+        );
+
+        // Subtle inner parallel-conductor highlight stripe along multi-line trunks.
+        if lines >= 2 {
+            let inset = 2.1;
+            if h > inset * 2.0 {
+                d.line(0.0, -h + inset, 0.0, -inset, ctx.pal.body.fade(0.38), 0.75);
+            }
+        }
+
+        // Crisp flared entry collars where each signal line joins the bus trunk.
+        for i in 0..lines {
+            let py = -h + (i as f64) * 8.0;
+            d.line(-2.6, py, -1.2, py, ctx.pal.border, 1.75);
+        }
+
+        // Clean punched-out port rings at unconnected trunk endpoints so the thick spine
+        // never muddies the open bus connection ring.
+        let draw_open_port = |d: &mut dyn Draw, y: f64| {
+            d.fill_circle(0.0, y, 1.9, ctx.pal.body);
+            d.stroke_circle(0.0, y, 1.9, ctx.pal.border, 1.05);
+        };
+        if lines == 1 {
+            if !bot_connected && !top_connected {
+                draw_open_port(d, 0.0);
+            }
+        } else {
+            if !top_connected {
+                draw_open_port(d, -h);
+            }
+            if !bot_connected {
+                draw_open_port(d, 0.0);
+            }
+        }
         true
     }
 }

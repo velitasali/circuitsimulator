@@ -105,23 +105,20 @@ impl Component for DS1621 {
     fn body(&self) -> Rect {
         Rect::new(-20.0, -28.0, 40.0, 56.0)
     }
-
-    fn visual_rect(&self) -> Rect {
-        // Top orientation notch is a radius-4 arc centered on y = -28, reaching y = -32.
-        self.body().adjust(0.0, -5.0, 0.0, 0.0)
-    }
 }
 
 impl Stampable for DS1621 {
     fn stamp(&self, _matrix: &mut CircMatrix, _pin_nodes: &[usize], _dt: f64) {}
 }
 
+use std::f64::consts::PI;
+
 use crate::canvas::draw::{Align, Draw, PaintCtx};
 use crate::theme::{COMPONENT_BORDER_WIDTH, COMPONENT_FILL_ALPHA};
 
 impl super::drawable::Drawable for DS1621 {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
-        // DIP-8 Body (40x56)
+        // DIP-8 Body (40x56: x in [-20, 20], y in [-28, 28])
         d.fill_round_rect(
             -20.0,
             -28.0,
@@ -140,15 +137,46 @@ impl super::drawable::Drawable for DS1621 {
             COMPONENT_BORDER_WIDTH,
         );
 
-        // Top notch for pin 1 orientation
-        d.arc(0.0, -28.0, 4.0, 0.0, 180.0, ctx.pal.border, 1.0);
+        // Inward top DIP orientation notch (0..PI curves downward into package)
+        d.arc(
+            0.0,
+            -28.0,
+            4.2,
+            0.0,
+            PI,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+
+        // Pin 1 dimple indicator
+        d.fill_circle(-14.0, -21.5, 1.35, ctx.pal.border.fade(0.45));
 
         // Chip title
-        d.text(0.0, -18.0, "DS1621", 7.0, ctx.pal.border, Align::Center);
+        d.text_bold(0.0, -15.5, "DS1621", 6.5, ctx.pal.border, Align::Center);
 
-        // Temperature readout banner
+        // Recessed temperature readout box
+        d.fill_round_rect(-15.5, -7.0, 31.0, 15.0, 2.0, ctx.pal.border.fade(0.07));
+        d.stroke_round_rect(
+            -15.5,
+            -7.0,
+            31.0,
+            15.0,
+            2.0,
+            ctx.pal.border.fade(0.32),
+            0.65,
+        );
         let t_str = format!("{:.1} °C", self.temp);
-        d.text(0.0, 0.0, &t_str, 8.0, ctx.pal.border, Align::Center);
+        d.text_bold(0.0, 0.5, &t_str, 7.0, ctx.pal.border, Align::Center);
+
+        // Protocol subtitle
+        d.text(
+            0.0,
+            17.5,
+            "I²C TEMP",
+            4.8,
+            ctx.pal.border.fade(0.55),
+            Align::Center,
+        );
 
         true
     }

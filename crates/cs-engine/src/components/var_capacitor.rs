@@ -326,11 +326,19 @@ impl Dialed for VarCapacitor {
 
 use super::drawable::{Drawable, paint_dial};
 use crate::canvas::draw::{Draw, PaintCtx};
+use crate::theme::COMPONENT_BORDER_WIDTH;
 
 impl Drawable for VarCapacitor {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
-        d.fill_rect(-3.5, -6.0, 1.0, 12.0, ctx.pal.border);
-        d.fill_rect(2.5, -6.0, 1.0, 12.0, ctx.pal.border);
+        d.line(
+            -3.0,
+            -5.5,
+            -3.0,
+            5.5,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+        d.line(3.0, -5.5, 3.0, 5.5, ctx.pal.border, COMPONENT_BORDER_WIDTH);
         d.push(0.0, -19.0, 0.0, 1.0, 1.0);
         paint_dial(d, ctx.pal, self.capacitance, self.min_c, self.max_c);
         d.pop();

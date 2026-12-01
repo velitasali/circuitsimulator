@@ -398,6 +398,34 @@ impl Drawable for KeyPad {
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
+
+        // Anti-ghosting diode triangles aligned with row (left) and column (top) pins.
+        // `dir == false`: Row -> Column (right into rows, up out of columns).
+        // `dir == true`:  Column -> Row (down into columns, left out of rows).
+        if self.diodes {
+            let dc = ctx.pal.border.fade(0.85);
+            for row in 0..r {
+                let py = 8.0 + (row as f64) * 16.0;
+                if !self.dir {
+                    d.fill_poly(&[[-7.6, py], [-10.8, py - 2.0], [-10.8, py + 2.0]], dc);
+                    d.line(-7.4, py - 2.0, -7.4, py + 2.0, dc, 0.75);
+                } else {
+                    d.fill_poly(&[[-10.8, py], [-7.6, py - 2.0], [-7.6, py + 2.0]], dc);
+                    d.line(-11.0, py - 2.0, -11.0, py + 2.0, dc, 0.75);
+                }
+            }
+            for col in 0..c {
+                let px = (col as f64) * 16.0;
+                if !self.dir {
+                    d.fill_poly(&[[px, -2.8], [px - 2.0, 0.4], [px + 2.0, 0.4]], dc);
+                    d.line(px - 2.0, -3.0, px + 2.0, -3.0, dc, 0.75);
+                } else {
+                    d.fill_poly(&[[px, 0.4], [px - 2.0, -2.8], [px + 2.0, -2.8]], dc);
+                    d.line(px - 2.0, 0.6, px + 2.0, 0.6, dc, 0.75);
+                }
+            }
+        }
+
         for row in 0..r {
             for col in 0..c {
                 let bx = -6.0 + (col as f64) * 16.0;

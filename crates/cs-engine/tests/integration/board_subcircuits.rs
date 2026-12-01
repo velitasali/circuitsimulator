@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use cs_engine::canvas::draw::{Align, Color, Draw, PaintCtx, Palette};
 use cs_engine::canvas::export::paint::paint_scene;
 use cs_engine::canvas::scene::HitTarget;
-use cs_engine::canvas::{BUTTON_LEFT, Canvas, KEY_ESCAPE, Part, Point, Rect, Scene};
+use cs_engine::canvas::{BUTTON_LEFT, Canvas, ImageBuf, KEY_ESCAPE, Part, Point, Rect, Scene};
 use cs_engine::catalog::Catalog;
 use cs_engine::circ1::BoardPlacement;
 use cs_engine::elements::Kind;
@@ -596,6 +596,20 @@ impl Draw for OrderRecorder {
     fn grid_dots(&mut self, _scene: Rect, _step: i32, _c: Color) {}
     fn push(&mut self, _x: f64, _y: f64, _rot: f64, _sx: f64, _sy: f64) {}
     fn pop(&mut self) {}
+    fn draw_pixmap_rect(
+        &mut self,
+        _x: f64,
+        _y: f64,
+        w: f64,
+        h: f64,
+        _image: &ImageBuf,
+        _opacity: f64,
+    ) -> bool {
+        if w >= 60.0 && h >= 100.0 {
+            self.events.push("board_body");
+        }
+        true
+    }
 }
 
 #[test]

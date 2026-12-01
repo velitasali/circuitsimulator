@@ -427,11 +427,12 @@ use crate::theme::COMPONENT_BORDER_WIDTH;
 
 impl Drawable for Relay {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
-        let p = self.poles as f64;
+        let poles = self.poles.max(1);
+        let p = poles as f64;
         let h = 20.0 + 16.0 * p;
         let y = -12.0 - 16.0 * p;
 
-        d.fill_round_rect(-12.0, y, 24.0, h, 2.0, ctx.pal.body.fade(0.2));
+        d.fill_round_rect(-12.0, y, 24.0, h, 2.0, ctx.pal.body.fade(0.35));
         d.stroke_round_rect(
             -12.0,
             y,
@@ -448,40 +449,93 @@ impl Drawable for Relay {
         } else {
             self.active
         };
-        for i in 0..self.poles {
+
+        // Dashed mechanical coupling from coil top up to the topmost armature blade.
+        let top_sy = -16.0 * p;
+        let top_arm_y = if pulled {
+            top_sy
+        } else if self.double_throw {
+            top_sy - 4.0
+        } else {
+            top_sy - 3.0
+        };
+        d.polyline(
+            &[[0.0, -3.6], [0.0, top_arm_y]],
+            ctx.pal.border.fade(0.55),
+            0.85,
+            true,
+        );
+
+        for i in 0..poles {
             let sy = -16.0 * ((i + 1) as f64);
+            // Common & throw leads.
             d.line(-12.0, sy, -4.0, sy, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-            if pulled {
-                d.line(-4.0, sy, 6.0, sy, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-            } else {
+            d.line(6.0, sy, 12.0, sy, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+            if self.double_throw {
                 d.line(
-                    -4.0,
-                    sy,
                     6.0,
-                    sy - 6.0,
+                    sy - 8.0,
+                    12.0,
+                    sy - 8.0,
                     ctx.pal.border,
                     COMPONENT_BORDER_WIDTH,
                 );
             }
-            d.line(6.0, sy, 12.0, sy, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+
+            // Moving armature lever.
+            let tip_y = if pulled {
+                sy
+            } else if self.double_throw {
+                sy - 8.0
+            } else {
+                sy - 6.0
+            };
+            d.line(
+                -4.0,
+                sy,
+                6.0,
+                tip_y,
+                ctx.pal.border,
+                COMPONENT_BORDER_WIDTH * 1.2,
+            );
+
+            // Contact points.
+            for (cx, cy) in [(-4.0, sy), (6.0, sy)] {
+                d.fill_circle(cx, cy, 1.25, ctx.pal.body);
+                d.stroke_circle(cx, cy, 1.25, ctx.pal.border, 0.85);
+            }
             if self.double_throw {
-                d.fill_circle(12.0, sy - 8.0, 1.2, ctx.pal.border);
+                d.fill_circle(6.0, sy - 8.0, 1.25, ctx.pal.body);
+                d.stroke_circle(6.0, sy - 8.0, 1.25, ctx.pal.border, 0.85);
             }
         }
 
-        // Inductor coil leads at y = 0
+        // IEC relay coil at y = 0 with diagonal winding slash and energized tint.
         d.line(
             -12.0,
             0.0,
-            -6.0,
+            -6.5,
             0.0,
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
-        d.line(6.0, 0.0, 12.0, 0.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-
-        // Dashed coupling
-        d.line(0.0, -12.0, 0.0, -4.0, ctx.pal.border.fade(0.6), 1.0);
+        d.line(6.5, 0.0, 12.0, 0.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+        let coil_fill = if self.active {
+            ctx.pal.pin_open_high.fade(0.35)
+        } else {
+            ctx.pal.body.fade(0.75)
+        };
+        d.fill_round_rect(-6.5, -3.5, 13.0, 7.0, 1.0, coil_fill);
+        d.stroke_round_rect(
+            -6.5,
+            -3.5,
+            13.0,
+            7.0,
+            1.0,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+        d.line(-3.8, 3.4, 3.8, -3.4, ctx.pal.border, 0.9);
         true
     }
 }

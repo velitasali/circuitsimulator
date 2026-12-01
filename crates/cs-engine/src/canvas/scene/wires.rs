@@ -184,7 +184,8 @@ impl Scene {
     }
 
     /// A pin is a bus pin when it belongs to a Node that already has a bus
-    /// wire, or (later) when the part's pin is inherently a bus pin.
+    /// wire, or when the part's pin is inherently a bus pin (e.g. Bus trunk,
+    /// bus Tunnel, or package bus pin).
     pub fn pin_is_bus(&self, pin_id: &str) -> bool {
         let Some(it) = self
             .items
@@ -196,7 +197,10 @@ impl Scene {
         if it.is_node() {
             return self.item_has_bus_wire(&it.id);
         }
-        false
+        it.pins()
+            .into_iter()
+            .find(|p| p.id == pin_id)
+            .is_some_and(|p| p.is_bus)
     }
 
     fn item_has_bus_wire(&self, item_id: &str) -> bool {

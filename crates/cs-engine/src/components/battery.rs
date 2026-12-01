@@ -142,10 +142,31 @@ use crate::theme::COMPONENT_BORDER_WIDTH;
 
 impl Drawable for Battery {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
-        d.fill_rect(-7.5, -8.0, COMPONENT_BORDER_WIDTH, 16.0, ctx.pal.border);
-        d.fill_rect(-2.5, -3.0, COMPONENT_BORDER_WIDTH, 6.0, ctx.pal.border);
-        d.fill_rect(2.5, -8.0, COMPONENT_BORDER_WIDTH, 16.0, ctx.pal.border);
-        d.fill_rect(7.5, -3.0, COMPONENT_BORDER_WIDTH, 6.0, ctx.pal.border);
+        d.line(
+            -7.0,
+            -7.5,
+            -7.0,
+            7.5,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+        d.line(
+            -2.0,
+            -2.5,
+            -2.0,
+            2.5,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH * 1.5,
+        );
+        d.line(3.0, -7.5, 3.0, 7.5, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+        d.line(
+            8.0,
+            -2.5,
+            8.0,
+            2.5,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH * 1.5,
+        );
         true
     }
 }

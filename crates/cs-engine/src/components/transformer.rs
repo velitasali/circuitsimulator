@@ -427,6 +427,8 @@ impl Stampable for Transformer {
     }
 }
 
+use std::f64::consts::FRAC_PI_2;
+
 use super::Drawable;
 use crate::canvas::draw::{Draw, PaintCtx};
 use crate::theme::COMPONENT_BORDER_WIDTH;
@@ -434,86 +436,136 @@ use crate::theme::COMPONENT_BORDER_WIDTH;
 impl Drawable for Transformer {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
         let bottom_y = if self.aux_secondary { 56.0 } else { 24.0 };
-        // Ferromagnetic core lines
+        let coil_x = 8.0;
+
+        // Laminated ferromagnetic core lines.
         d.line(
-            -2.0,
+            -1.4,
             0.0,
-            -2.0,
+            -1.4,
             bottom_y,
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
         d.line(
-            2.0,
+            1.4,
             0.0,
-            2.0,
+            1.4,
             bottom_y,
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
 
-        // Primary coil arcs
-        let primary_arcs: &[f64] = if self.aux_secondary {
-            &[4.0, 12.0, 20.0, 28.0, 36.0, 44.0, 52.0]
-        } else {
-            &[4.0, 12.0, 20.0]
-        };
-        for &y in primary_arcs {
+        // Primary winding lead-ins and loops (4 loops over 24px, 9 loops over 56px).
+        d.line(
+            -10.0,
+            0.0,
+            -coil_x,
+            0.0,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+        d.line(
+            -10.0,
+            bottom_y,
+            -coil_x,
+            bottom_y,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+        let primary_loops: usize = if self.aux_secondary { 9 } else { 4 };
+        let primary_step = bottom_y / primary_loops as f64;
+        let primary_r = primary_step * 0.5;
+        for i in 0..primary_loops {
+            let cy = primary_r + i as f64 * primary_step;
             d.arc(
-                -10.0,
-                y,
-                4.0,
-                -std::f64::consts::FRAC_PI_2,
-                std::f64::consts::FRAC_PI_2,
+                -coil_x,
+                cy,
+                primary_r,
+                -FRAC_PI_2,
+                FRAC_PI_2,
                 ctx.pal.border,
                 COMPONENT_BORDER_WIDTH,
             );
         }
 
-        // Secondary coil arcs
-        for y in [4.0, 12.0, 20.0] {
+        // Main secondary winding (4 loops of r = 3.0 so the exact middle cusp is at y = 12.0).
+        d.line(
+            coil_x,
+            0.0,
+            10.0,
+            0.0,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+        d.line(
+            coil_x,
+            24.0,
+            10.0,
+            24.0,
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+        );
+        for i in 0..4 {
+            let cy = 3.0 + i as f64 * 6.0;
             d.arc(
-                10.0,
-                y,
-                4.0,
-                3.0 * std::f64::consts::FRAC_PI_2,
-                std::f64::consts::FRAC_PI_2,
+                coil_x,
+                cy,
+                3.0,
+                3.0 * FRAC_PI_2,
+                FRAC_PI_2,
                 ctx.pal.border,
                 COMPONENT_BORDER_WIDTH,
             );
         }
 
-        // Polarity dots
-        d.fill_circle(-12.0, 4.0, 1.4, ctx.pal.border);
-        d.fill_circle(12.0, 4.0, 1.4, ctx.pal.border);
+        // Polarity dots positioned cleanly outside the first winding turns.
+        d.fill_circle(-10.5, 3.0, 1.15, ctx.pal.border);
+        d.fill_circle(10.5, 3.0, 1.15, ctx.pal.border);
 
-        // Center tap connector
+        // Center tap connects directly from the exact coil cusp at (coil_x, 12.0) to the pin stem.
         if self.center_tap {
             d.line(
-                10.0,
+                coil_x,
                 12.0,
                 14.0,
                 12.0,
                 ctx.pal.border,
                 COMPONENT_BORDER_WIDTH,
             );
-            d.fill_circle(14.0, 12.0, 1.2, ctx.pal.border);
         }
 
-        // Auxiliary secondary coil arcs
+        // Auxiliary secondary winding (4 loops over y = 32..56).
         if self.aux_secondary {
-            for y in [36.0, 44.0, 52.0] {
+            d.line(
+                coil_x,
+                32.0,
+                10.0,
+                32.0,
+                ctx.pal.border,
+                COMPONENT_BORDER_WIDTH,
+            );
+            d.line(
+                coil_x,
+                56.0,
+                10.0,
+                56.0,
+                ctx.pal.border,
+                COMPONENT_BORDER_WIDTH,
+            );
+            for i in 0..4 {
+                let cy = 35.0 + i as f64 * 6.0;
                 d.arc(
-                    10.0,
-                    y,
-                    4.0,
-                    3.0 * std::f64::consts::FRAC_PI_2,
-                    std::f64::consts::FRAC_PI_2,
+                    coil_x,
+                    cy,
+                    3.0,
+                    3.0 * FRAC_PI_2,
+                    FRAC_PI_2,
                     ctx.pal.border,
                     COMPONENT_BORDER_WIDTH,
                 );
             }
-            d.fill_circle(12.0, 36.0, 1.4, ctx.pal.border);
+            d.fill_circle(10.5, 35.0, 1.15, ctx.pal.border);
         }
 
         true

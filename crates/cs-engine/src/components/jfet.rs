@@ -185,32 +185,38 @@ impl Drawable for Jfet {
     fn paint(&self, d: &mut dyn Draw, ctx: &PaintCtx) -> bool {
         d.fill_circle(2.0, 0.0, 14.0, ctx.pal.body.fade(COMPONENT_FILL_ALPHA));
         d.stroke_circle(2.0, 0.0, 14.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
+
+        // Crisp flat-ended channel bar aligned with Mosfet.
+        d.fill_rect(-1.8, -8.5, 1.6, 17.0, ctx.pal.border);
+
+        // Drain and source leads.
+        d.polyline(
+            &[[-0.4, -6.5], [8.0, -6.5], [8.0, -12.5]],
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+            false,
+        );
+        d.polyline(
+            &[[-0.4, 6.5], [8.0, 6.5], [8.0, 12.5]],
+            ctx.pal.border,
+            COMPONENT_BORDER_WIDTH,
+            false,
+        );
+
+        // Gate lead and polarity arrow.
         d.line(
             -12.0,
             0.0,
-            -5.0,
+            -1.8,
             0.0,
             ctx.pal.border,
             COMPONENT_BORDER_WIDTH,
         );
-        d.line(0.0, -9.0, 0.0, 9.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-        d.line(0.0, -7.0, 8.0, -7.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-        d.line(0.0, 7.0, 8.0, 7.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
-        d.line(
-            8.0,
-            -12.0,
-            8.0,
-            -7.0,
-            ctx.pal.border,
-            COMPONENT_BORDER_WIDTH,
-        );
-        d.line(8.0, 12.0, 8.0, 7.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
         if self.p_channel {
-            d.fill_poly(&[[-5.0, 0.0], [-1.0, -2.0], [-1.0, 2.0]], ctx.pal.border);
+            d.fill_poly(&[[-6.8, 0.0], [-3.0, -2.0], [-3.0, 2.0]], ctx.pal.border);
         } else {
-            d.fill_poly(&[[-1.0, 0.0], [-5.0, -2.0], [-5.0, 2.0]], ctx.pal.border);
+            d.fill_poly(&[[-2.0, 0.0], [-5.8, -2.0], [-5.8, 2.0]], ctx.pal.border);
         }
-        d.line(-1.0, 0.0, 0.0, 0.0, ctx.pal.border, COMPONENT_BORDER_WIDTH);
         true
     }
 }

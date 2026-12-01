@@ -132,6 +132,7 @@ pub struct Package {
     pub custom_color: bool,
     pub bckgndcolor: String,
     pub background: String,
+    pub bckgnd_data: String,
     pub package_file: String,
     pub pins: Vec<PkgPin>,
 }
@@ -148,6 +149,7 @@ impl Default for Package {
             custom_color: false,
             bckgndcolor: String::new(),
             background: String::new(),
+            bckgnd_data: String::new(),
             package_file: String::new(),
             pins: Vec::new(),
         }
@@ -328,6 +330,7 @@ pub fn parse_package_str(pkg_str: &str) -> Package {
                     "custom_color" | "customcolor" => pkg.custom_color = val == "true",
                     "bckgndcolor" => pkg.bckgndcolor = val,
                     "background" => pkg.background = val,
+                    "bckgnddata" | "bck_data" => pkg.bckgnd_data = val,
                     "package_file" | "packagefile" => pkg.package_file = val,
                     "type" | "subctype" => {
                         let t = val.replace("subc", "");
@@ -592,6 +595,7 @@ pub fn generate_dip_footprint(name: &str, pin_count: usize, custom_width: Option
         custom_color: false,
         bckgndcolor: "#141e3c".to_string(),
         background: String::new(),
+        bckgnd_data: String::new(),
         package_file: format!("{name}.package"),
         pins: Vec::with_capacity(pin_count),
     };
@@ -655,6 +659,7 @@ pub fn generate_ls_footprint(
         custom_color: false,
         bckgndcolor: "#ebf0ff".to_string(),
         background: String::new(),
+        bckgnd_data: String::new(),
         package_file: format!("{name}_LS.package"),
         pins: Vec::new(),
     };
@@ -964,6 +969,7 @@ mod tests {
             custom_color: true,
             bckgndcolor: "#1a2b3c".to_string(),
             background: "img.png".to_string(),
+            bckgnd_data: String::new(),
             package_file: "74HC00.package".to_string(),
             pins: Vec::new(),
         };

@@ -45,8 +45,10 @@ Item {
     readonly property bool windowActive: window ? window.active : true
     readonly property bool maximized: window ? (window.visibility === Window.Maximized || window.visibility === Window.FullScreen) : false
     readonly property string projectName: FileBrowser.rootPath
-        ? (FileBrowser.rootPath.split("/").filter(Boolean).pop() || "")
+        ? (FileBrowser.rootPath.replace(/\\/g, "/").split("/").filter(Boolean).pop() || "")
         : ""
+    readonly property bool hasProject: bar.projectName !== ""
+    readonly property string projectLabel: bar.hasProject ? bar.projectName : I18n.tr("No Project")
     readonly property string fileLabel: CircuitCanvas.fileName ? CircuitCanvas.fileName : I18n.tr("Untitled")
 
     readonly property int leftEdge: bar.leadingInset > 0 ? bar.leadingInset : 8
@@ -73,8 +75,7 @@ Item {
     // sim chip, project badge (48), file label (64), plus the pill's own padding.
     readonly property int titleContentMinWidth: {
         var w = 12 + Math.min(fileBtn.naturalWidth, 64)
-        if (bar.projectName !== "")
-            w += Math.min(Math.ceil(projText.implicitWidth) + 10, 48) + leftGroup.spacing
+            + Math.min(projBadge.naturalWidth, 48) + leftGroup.spacing
         if (CircuitCanvas.simRunning)
             w += Math.ceil(simStateText.implicitWidth) + 12 + leftGroup.spacing
         return w
@@ -122,6 +123,8 @@ Item {
     }
 
     function toggleProjectPopup(): void {
+        if (!bar.visible || UiUtils.hasModalOverlay(bar.Overlay.overlay, null))
+            return
         var wasOpen = projectPopup.opened
         closeAllMenus()
         if (wasOpen)
@@ -130,6 +133,8 @@ Item {
     }
 
     function toggleCircuitPopup(): void {
+        if (!bar.visible || UiUtils.hasModalOverlay(bar.Overlay.overlay, null))
+            return
         var wasOpen = circuitPopup.opened
         closeAllMenus()
         if (wasOpen)
@@ -241,6 +246,8 @@ Item {
         function openUnder(anchorItem: Item, items: var): void {
             popup.rows = items || []
             list.currentIndex = firstSelectableIndex()
+            if (list.currentIndex >= 0)
+                list.positionViewAtIndex(list.currentIndex, ListView.Contain)
             var pt = anchorItem.mapToItem(bar, 0, anchorItem.height)
             var desiredSceneX = Math.max(8, Math.min(bar.width - popup.width - 8, Math.round(pt.x)))
             popup.x = desiredSceneX - pt.x
@@ -882,7 +889,6 @@ Item {
             Rectangle {
                 id: projBadge
                 property bool titleBarInteractive: true
-                visible: bar.projectName !== ""
                 radius: height / 2
                 color: (projMouse.pressed || projectPopup.opened)
                     ? Qt.rgba(appTheme.windowText.r, appTheme.windowText.g, appTheme.windowText.b, 0.18)
@@ -904,8 +910,9 @@ Item {
                     id: projText
                     anchors.centerIn: parent
                     width: Math.min(Math.ceil(implicitWidth), Math.max(0, parent.width - 10))
-                    text: bar.projectName
+                    text: bar.projectLabel
                     color: appTheme.windowText
+                    opacity: (bar.hasProject || projMouse.containsMouse || projectPopup.opened) ? 1.0 : 0.65
                     elide: Text.ElideRight
                 }
 
@@ -915,6 +922,9 @@ Item {
                     hoverEnabled: true
                     acceptedButtons: Qt.LeftButton
                     property bool titleBarInteractive: true
+                    ToolTip.visible: containsMouse && !projectPopup.opened
+                    ToolTip.delay: 600
+                    ToolTip.text: bar.actionTooltip(I18n.tr("Recent Projects"), "file.recentProjects")
                     onClicked: bar.toggleProjectPopup()
                 }
 
@@ -977,6 +987,9 @@ Item {
                     hoverEnabled: true
                     acceptedButtons: Qt.LeftButton
                     property bool titleBarInteractive: true
+                    ToolTip.visible: containsMouse && !circuitPopup.opened
+                    ToolTip.delay: 600
+                    ToolTip.text: bar.actionTooltip(I18n.tr("Recent Circuits"), "file.recentCircuits")
                     onClicked: bar.toggleCircuitPopup()
                 }
 

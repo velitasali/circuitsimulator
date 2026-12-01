@@ -1211,6 +1211,8 @@ mod tests {
             ("file.close", "Ctrl+W"),
             ("file.new", "Ctrl+N"),
             ("file.newWindow", "Ctrl+Shift+N"),
+            ("file.recentCircuits", "Ctrl+Shift+O"),
+            ("file.recentProjects", "Ctrl+Alt+O"),
             ("file.settings", "Ctrl+,"),
             ("edit.rotateCw", "Ctrl+R"),
             ("edit.rotateCcw", "Ctrl+Shift+R"),
@@ -1253,6 +1255,14 @@ mod tests {
         assert_eq!(shortcut_of(&mac, "view.sidePanel"), None);
         assert_eq!(shortcut_of(&mac, "view.showGrid").as_deref(), Some("G"));
         assert_eq!(shortcut_of(&mac, "file.new").as_deref(), Some("Ctrl+N"));
+        assert_eq!(
+            shortcut_of(&mac, "file.recentCircuits").as_deref(),
+            Some("Ctrl+Shift+O")
+        );
+        assert_eq!(
+            shortcut_of(&mac, "file.recentProjects").as_deref(),
+            Some("Ctrl+Alt+O")
+        );
         assert_eq!(
             shortcut_of(&mac, "debug.toggleRepaintOverlay").as_deref(),
             Some("Ctrl+Alt+D")

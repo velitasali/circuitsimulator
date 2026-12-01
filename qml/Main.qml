@@ -681,6 +681,12 @@ ApplicationWindow {
                 saveKicadDialog.open()
             } else if (id === "file.closeProject") {
                 FileBrowser.closeProject()
+            } else if (id === "file.recentProjects") {
+                if (titleBar.visible)
+                    titleBar.toggleProjectPopup()
+            } else if (id === "file.recentCircuits") {
+                if (titleBar.visible)
+                    titleBar.toggleCircuitPopup()
             } else if (id === "file.settings") {
                 App.showSettings()
             } else if (id === "file.clearRecentCircuits") {

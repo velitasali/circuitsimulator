@@ -641,11 +641,7 @@ impl CircuitCanvas {
             return;
         }
         let (vw, vh) = self.inner.viewport().view_size();
-        let palette = if self.dark {
-            Palette::dark()
-        } else {
-            Palette::light()
-        };
+        let palette = Palette::for_theme(self.dark);
         match crate::vello_preview::present_regions(
             &self.inner,
             &palette,
@@ -4110,16 +4106,7 @@ impl CircuitCanvas {
     #[qslot]
     fn save_image(&mut self, url: String) {
         let path = strip_file_url(&url);
-        let pal = cs_engine::canvas::Palette::from_hex(
-            &self.canvas_color,
-            &self.grid_color,
-            &self.body_color,
-            &self.border_color,
-            &self.wire_color,
-            &self.pin_high_color,
-            &self.pin_low_color,
-            &self.band_color,
-        );
+        let pal = Palette::for_theme(self.dark);
         if let Err(e) = self.inner.save_image(&path, &pal) {
             eprintln!("save image: {e}");
         }

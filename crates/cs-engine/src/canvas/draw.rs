@@ -48,7 +48,7 @@ impl Color {
     }
 }
 
-/// Hex colours matching `CircuitCanvas` (CSS/hex, optional 8-digit alpha).
+/// Canvas rendering colors sourced from [`ColorTheme`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
     pub canvas: Color,
@@ -74,9 +74,9 @@ pub struct Palette {
 }
 
 impl Palette {
-    pub fn light() -> Self {
+    pub fn for_theme(dark: bool) -> Self {
         let to_color = |id| {
-            let (r, g, b, a) = ColorTheme::get_rgba(id, false);
+            let (r, g, b, a) = ColorTheme::get_rgba(id, dark);
             Color { r, g, b, a }
         };
         Self {
@@ -101,77 +101,18 @@ impl Palette {
             link_badge_text: to_color(ColorId::LinkBadgeText),
             chip_label_text: to_color(ColorId::ChipLabelText),
         }
+    }
+
+    pub fn light() -> Self {
+        Self::for_theme(false)
     }
 
     pub fn dark() -> Self {
-        let to_color = |id| {
-            let (r, g, b, a) = ColorTheme::get_rgba(id, true);
-            Color { r, g, b, a }
-        };
-        Self {
-            canvas: to_color(ColorId::CanvasBackground),
-            grid: to_color(ColorId::CanvasGridDots),
-            body: to_color(ColorId::ComponentBody),
-            border: to_color(ColorId::ComponentBorder),
-            wire: to_color(ColorId::WireOpen),
-            pin_high: to_color(ColorId::PinHigh),
-            pin_low: to_color(ColorId::PinLow),
-            band: to_color(ColorId::ItemHovered),
-            tunnel_color1: to_color(ColorId::TunnelColor1),
-            tunnel_color2: to_color(ColorId::TunnelColor2),
-            tunnel_color3: to_color(ColorId::TunnelColor3),
-            component_id_text: to_color(ColorId::ComponentIdText),
-            pin_open_high: to_color(ColorId::PinOpenHigh),
-            meter_display: to_color(ColorId::MeterDisplayText),
-            msg_warn: to_color(ColorId::MsgWarnBg),
-            msg_error: to_color(ColorId::MsgErrorBg),
-            link_highlight: to_color(ColorId::LinkHighlight),
-            exposed_highlight: to_color(ColorId::ExposedHighlight),
-            link_badge_text: to_color(ColorId::LinkBadgeText),
-            chip_label_text: to_color(ColorId::ChipLabelText),
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn from_hex(
-        canvas: &str,
-        grid: &str,
-        body: &str,
-        border: &str,
-        wire: &str,
-        pin_high: &str,
-        pin_low: &str,
-        band: &str,
-    ) -> Self {
-        let to_color = |id| {
-            let (r, g, b, a) = ColorTheme::get_rgba(id, false);
-            Color { r, g, b, a }
-        };
-        Self {
-            canvas: parse_hex(canvas),
-            grid: parse_hex(grid),
-            body: parse_hex(body),
-            border: parse_hex(border),
-            wire: parse_hex(wire),
-            pin_high: parse_hex(pin_high),
-            pin_low: parse_hex(pin_low),
-            band: parse_hex(band),
-            tunnel_color1: to_color(ColorId::TunnelColor1),
-            tunnel_color2: to_color(ColorId::TunnelColor2),
-            tunnel_color3: to_color(ColorId::TunnelColor3),
-            component_id_text: to_color(ColorId::ComponentIdText),
-            pin_open_high: to_color(ColorId::PinOpenHigh),
-            meter_display: to_color(ColorId::MeterDisplayText),
-            msg_warn: to_color(ColorId::MsgWarnBg),
-            msg_error: to_color(ColorId::MsgErrorBg),
-            link_highlight: to_color(ColorId::LinkHighlight),
-            exposed_highlight: to_color(ColorId::ExposedHighlight),
-            link_badge_text: to_color(ColorId::LinkBadgeText),
-            chip_label_text: to_color(ColorId::ChipLabelText),
-        }
+        Self::for_theme(true)
     }
 }
 
+/// Parses CSS hex colors (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`).
 pub fn parse_hex(s: &str) -> Color {
     let h = s.trim().trim_start_matches('#');
     let n = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0);

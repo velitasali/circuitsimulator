@@ -64,11 +64,7 @@ pub(super) fn render_canvas(canvas: &Canvas, dark: bool, dpr: f64) -> bool {
     if w <= 0.0 || h <= 0.0 {
         return false;
     }
-    let palette = if dark {
-        Palette::dark()
-    } else {
-        Palette::light()
-    };
+    let palette = Palette::for_theme(dark);
     crate::native_canvas::update_render_state(
         canvas,
         &palette,

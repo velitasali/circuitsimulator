@@ -1,6 +1,7 @@
 use super::text::get_cached_glyph;
 use super::*;
 use crate::canvas::{Canvas, Scene};
+use crate::theme::{ColorId, ColorTheme};
 
 fn tmp(name: &str) -> std::path::PathBuf {
     let mut p = std::env::temp_dir();
@@ -709,4 +710,44 @@ fn svg_keeps_rotated_and_flipped_text_readable() {
             "voltmeter inner text should already be upright inside push_upright group: {line}"
         );
     }
+}
+
+#[test]
+fn dark_theme_grid_dots_match_color_theme() {
+    let dark_pal = Palette::for_theme(true);
+    let light_pal = Palette::for_theme(false);
+    assert_eq!(dark_pal, Palette::dark());
+    assert_eq!(light_pal, Palette::light());
+
+    let (r, g, b, a) = ColorTheme::get_rgba(ColorId::CanvasGridDots, true);
+    assert_eq!(dark_pal.grid, Color::rgba(r, g, b, a));
+
+    let c = Canvas::empty();
+    let svg = svg_string(&c, &dark_pal);
+    let expected_fill = format!("fill=\"{}\"", dark_pal.grid.css());
+    assert!(
+        svg.contains(&expected_fill),
+        "expected dark grid dot fill {expected_fill} in SVG:\n{svg}"
+    );
+
+    // If GPU rendering is available, verify rasterized dark-theme dots stay neutral gray (r == g == b).
+    let Some(pm) = render_viewport(&c, &dark_pal, 128, 128, 1.0, true) else {
+        eprintln!(
+            "skipping dark_theme_grid_dots_match_color_theme raster check: vello unavailable"
+        );
+        return;
+    };
+    let bg = dark_pal.canvas;
+    let mut dot_pixels = 0usize;
+    for px in pm.pixels().chunks_exact(4) {
+        if px[0] != bg.r || px[1] != bg.g || px[2] != bg.b {
+            dot_pixels += 1;
+            assert!(
+                px[0].abs_diff(px[1]) <= 1 && px[1].abs_diff(px[2]) <= 1,
+                "dark grid dot pixel should be neutral gray, got {:?}",
+                px
+            );
+        }
+    }
+    assert!(dot_pixels > 0, "expected visible grid dots in dark export");
 }

@@ -11,8 +11,8 @@
  * Forked from Espressif's public "esp32" machine (hw/xtensa/esp32.c,
  * github.com/espressif/qemu, branch esp-develop) to add Circuit Simulator's
  * shared-memory co-simulation device over the GPIO/IO_MUX/I2C0-1/HSPI/VSPI/
- * UART0-2/LEDC register windows. Everything else (DPORT, RTC_CNTL, TIMG,
- * EFUSE, RSA/SHA/AES, TWAI, RNG, SPI0/1 flash, RMT, PCNT, I2S, analog/rtcio)
+ * UART0-2/LEDC/RTCIO/SENS register windows. Everything else (DPORT, RTC_CNTL,
+ * TIMG, EFUSE, RSA/SHA/AES, TWAI, RNG, SPI0/1 flash, RMT, PCNT, I2S, analog)
  * stays exactly as Espressif wires it, so ROM boot, flash XIP and the
  * FreeRTOS tick keep working unmodified.
  */
@@ -930,8 +930,10 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
     memory_region_add_subregion_overlap(sys_mem, esp32_memmap[ESP32_MEMREGION_FRAMEBUF].base, &s->rgb.vram, 0);
 
     esp32_soc_add_unimp_device(sys_mem, "esp32.analog", DR_REG_ANA_BASE, 0x1000);
-    esp32_soc_add_unimp_device(sys_mem, "esp32.rtcio", DR_REG_RTCIO_BASE, 0x400);
-    esp32_soc_add_unimp_device(sys_mem, "esp32.rtcio", DR_REG_SENS_BASE, 0x400);
+    /* Circuit Simulator cosimulates RTCIO (DAC1/2 -> GPIO25/26) and SENS
+     * (SAR ADC1/2 -> circuit node voltages); upstream only had unimp stubs. */
+    esp32cs_add_cosim_window(sys_mem, "esp32cs.rtcio", DR_REG_RTCIO_BASE, 0x400);
+    esp32cs_add_cosim_window(sys_mem, "esp32cs.sens", DR_REG_SENS_BASE, 0x400);
     /* Circuit Simulator cosimulates IO_MUX (pin function routing); upstream
      * only ever had an unimplemented-device stub here anyway. */
     esp32cs_add_cosim_window(sys_mem, "esp32cs.iomux", DR_REG_IO_MUX_BASE, 0x1000);

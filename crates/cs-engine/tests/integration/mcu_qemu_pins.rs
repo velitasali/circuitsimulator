@@ -1,4 +1,6 @@
+use std::env;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use cs_engine::canvas::{Canvas, Item, Palette, PinDirection, Point, export};
 use cs_engine::catalog::Catalog;
@@ -6,6 +8,8 @@ use cs_engine::components::Part;
 use cs_engine::digital::PinMode;
 use cs_engine::package::{Package, PkgPin};
 use cs_engine::qemu::QemuComp;
+use cs_engine::serial;
+use cs_engine::simulation::Circuit;
 use cs_engine::subcircuit::SubcSearch;
 
 #[test]
@@ -898,5 +902,116 @@ fn other_mcus_packages_active_high_reset_and_qemu_tooltips() {
         cstm.hover_tooltip(stm.pin_scene_pos(&pa0))
             .unwrap()
             .contains("Port A pin 0 (PA0)")
+    );
+}
+
+/// Live end-to-end test running a real compiled Arduino-ESP32 sketch
+/// (`dacWrite(25, 255)`, `analogRead(34)`, `analogRead(4)`, `analogWrite(2, 128)`)
+/// inside `qemu-system-xtensa` wired to a voltage divider and load resistor.
+///
+/// Run with:
+/// `CS_ESP32_ANALOG_BIN=<path/to/merged.bin> cargo test -p cs-engine --test integration test_live_esp32_qemu_analog_read_write_and_dac -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn test_live_esp32_qemu_analog_read_write_and_dac() {
+    let Some(fw) = env::var_os("CS_ESP32_ANALOG_BIN") else {
+        eprintln!("Skipping: CS_ESP32_ANALOG_BIN not set");
+        return;
+    };
+    let fw_path = PathBuf::from(fw);
+    assert!(
+        fw_path.is_file(),
+        "firmware not found: {}",
+        fw_path.display()
+    );
+
+    serial::clear("Esp32Analog-1:USART1");
+    serial::clear("Esp32Analog-1");
+    serial::clear("default");
+
+    let mut c = Circuit::new();
+    c.add_qemu_esp32("Esp32Analog-1")
+        .add_resistor("Rtop", 10_000.0)
+        .add_resistor("Rbot", 10_000.0)
+        .add_resistor("Rpwm", 1_000.0)
+        .add_ground("Gnd")
+        .connect("Esp32Analog-1-G25", "Rtop-lPin")
+        .connect("Rtop-rPin", "Rbot-lPin")
+        .connect("Rtop-rPin", "Esp32Analog-1-G34")
+        .connect("Rtop-rPin", "Esp32Analog-1-G04")
+        .connect("Rbot-rPin", "Gnd-Gnd")
+        .connect("Esp32Analog-1-G02", "Rpwm-lPin")
+        .connect("Rpwm-rPin", "Gnd-Gnd");
+    c.qemu_mut("Esp32Analog-1").unwrap().firmware = fw_path.to_string_lossy().into_owned();
+    c.solve().unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut saw_uart_line = false;
+    let mut pwm_high = false;
+    let mut pwm_low = false;
+    while Instant::now() < deadline {
+        c.run_ps_budgeted(2_000_000_000, Some(Duration::from_millis(20)))
+            .unwrap();
+        let out = serial::out_text("Esp32Analog-1:USART1");
+        if out.contains("ADC1=") && out.contains("ADC2=") && out.contains('\n') {
+            saw_uart_line = true;
+            // Sample PWM pin G02 in sub-millisecond slices (1 kHz default -> 500 us high / 500 us low).
+            for _ in 0..8 {
+                c.run_ps_budgeted(250_000_000, Some(Duration::from_millis(20)))
+                    .unwrap();
+                let v = c.pin_voltage("Esp32Analog-1-G02").unwrap_or(0.0);
+                if v > 2.5 {
+                    pwm_high = true;
+                } else if v < 0.5 {
+                    pwm_low = true;
+                }
+            }
+            break;
+        }
+    }
+
+    let out = serial::out_text("Esp32Analog-1:USART1");
+    let v_dac = c.pin_voltage("Esp32Analog-1-G25").unwrap_or(0.0);
+    let v_mid = c.pin_voltage("Esp32Analog-1-G34").unwrap_or(0.0);
+    eprintln!("UART output:\n{out}");
+    eprintln!("v_dac={v_dac:.3}V v_mid={v_mid:.3}V pwm_high={pwm_high} pwm_low={pwm_low}");
+
+    if let Some(q) = c.qemu_mut("Esp32Analog-1") {
+        q.stop_live();
+    }
+
+    assert!(saw_uart_line, "Did not receive ADC1=/ADC2= line from ESP32");
+    assert!(
+        (v_dac - 3.3).abs() < 0.05,
+        "DAC1 expected ~3.3V, got {v_dac}"
+    );
+    assert!(
+        (v_mid - 1.65).abs() < 0.05,
+        "divider midpoint expected ~1.65V, got {v_mid}"
+    );
+
+    let line = out
+        .lines()
+        .find(|l| l.contains("ADC1=") && l.contains("ADC2="))
+        .unwrap();
+    let parse_val = |key: &str| -> i32 {
+        line.split_whitespace()
+            .find_map(|tok| tok.strip_prefix(key))
+            .and_then(|s| s.parse::<i32>().ok())
+            .expect("parse ADC value")
+    };
+    let adc1 = parse_val("ADC1=");
+    let adc2 = parse_val("ADC2=");
+    assert!(
+        (adc1 - 2048).abs() <= 40,
+        "ADC1 (GPIO34) expected ~2048 for 1.65V, got {adc1}"
+    );
+    assert!(
+        (adc2 - 2048).abs() <= 40,
+        "ADC2 (GPIO4) expected ~2048 for 1.65V, got {adc2}"
+    );
+    assert!(
+        pwm_high && pwm_low,
+        "analogWrite(2, 128) should toggle G02 HIGH and LOW (high={pwm_high}, low={pwm_low})"
     );
 }

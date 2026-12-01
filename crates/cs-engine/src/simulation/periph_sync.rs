@@ -247,7 +247,7 @@ impl Circuit {
                     if q.is_live() {
                         Some(1)
                     } else {
-                        None
+                        q.next_event_delay(self.circ_time)
                     }
                 }
                 Kind::AudioOut { .. } => Some(audio_period_ps),

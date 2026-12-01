@@ -5,6 +5,7 @@
 //! spawns the child against a shared-memory arena (C++ `startQemuProcess`:
 //! POSIX `shm_open` / Windows `CreateFileMappingA`). Not drawn (catalog-last).
 
+pub mod esp32_analog;
 pub mod periph;
 
 use std::collections::BTreeMap;
@@ -21,6 +22,12 @@ use crate::debug::{DebugSession, ElfParser, QemuGdbClient};
 use crate::digital::{IoPin, PinAction, PinMode, SpiPins, TwiPins};
 use crate::package::{Package, PkgPin, convert_package, select_package};
 use crate::subcircuit::SubcSearch;
+
+use esp32_analog::{
+    DacPinUpdate, ESP32_LEDC_HS_SIG_OUT0, ESP32_LEDC_LS_SIG_OUT7, ESP32_LEDC_SIZE,
+    ESP32_LEDC_START, ESP32_RTCIO_SIZE, ESP32_RTCIO_START, ESP32_SENS_SIZE, ESP32_SENS_START,
+    Esp32Ledc, Esp32RtcIo, Esp32Sens,
+};
 
 use periph::{
     ESP32_HSPI_START, ESP32_I2C_SIZE, ESP32_I2C0_START, ESP32_I2C1_START, ESP32_IOMUX_SIZE,
@@ -114,6 +121,9 @@ struct ModuleRange {
 enum ModuleKind {
     Esp32Gpio,
     Esp32IoMux,
+    Esp32Ledc,
+    Esp32Sens,
+    Esp32RtcIo,
     Esp32Usart(u8),
     Esp32Spi(u8),
     Esp32Twi(u8),
@@ -251,6 +261,9 @@ pub struct QemuComp {
     event: Option<PendingEvent>,
     esp32_gpio: Esp32Gpio,
     pub esp32_iomux: Option<Esp32IoMux>,
+    pub esp32_ledc: Option<Box<Esp32Ledc>>,
+    pub esp32_sens: Option<Box<Esp32Sens>>,
+    pub esp32_rtcio: Option<Box<Esp32RtcIo>>,
     stm32_ports: Vec<Stm32Port>,
     pub stm32_afio: Option<Stm32Afio>,
     rst_pin: Option<usize>,
@@ -301,6 +314,9 @@ impl Clone for QemuComp {
             event: self.event,
             esp32_gpio: self.esp32_gpio.clone(),
             esp32_iomux: self.esp32_iomux.clone(),
+            esp32_ledc: self.esp32_ledc.clone(),
+            esp32_sens: self.esp32_sens.clone(),
+            esp32_rtcio: self.esp32_rtcio.clone(),
             stm32_ports: self.stm32_ports.clone(),
             stm32_afio: self.stm32_afio.clone(),
             rst_pin: self.rst_pin,
@@ -441,10 +457,28 @@ impl QemuComp {
             });
         }
         let iomux = Esp32IoMux::new(ESP32_IOMUX_START);
+        let ledc = Esp32Ledc::new(ESP32_LEDC_START);
+        let sens = Esp32Sens::new(ESP32_SENS_START);
+        let rtcio = Esp32RtcIo::new(ESP32_RTCIO_START);
         modules.push(ModuleRange {
             start: ESP32_IOMUX_START,
             end: ESP32_IOMUX_START + ESP32_IOMUX_SIZE - 1,
             kind: ModuleKind::Esp32IoMux,
+        });
+        modules.push(ModuleRange {
+            start: ESP32_LEDC_START,
+            end: ESP32_LEDC_START + ESP32_LEDC_SIZE - 1,
+            kind: ModuleKind::Esp32Ledc,
+        });
+        modules.push(ModuleRange {
+            start: ESP32_SENS_START,
+            end: ESP32_SENS_START + ESP32_SENS_SIZE - 1,
+            kind: ModuleKind::Esp32Sens,
+        });
+        modules.push(ModuleRange {
+            start: ESP32_RTCIO_START,
+            end: ESP32_RTCIO_START + ESP32_RTCIO_SIZE - 1,
+            kind: ModuleKind::Esp32RtcIo,
         });
         modules.push(ModuleRange {
             start: 0,
@@ -485,6 +519,9 @@ impl QemuComp {
             event: None,
             esp32_gpio: gpio,
             esp32_iomux: Some(iomux),
+            esp32_ledc: Some(Box::new(ledc)),
+            esp32_sens: Some(Box::new(sens)),
+            esp32_rtcio: Some(Box::new(rtcio)),
             stm32_ports: Vec::new(),
             stm32_afio: None,
             rst_pin,
@@ -708,6 +745,9 @@ impl QemuComp {
             event: None,
             esp32_gpio: Esp32Gpio::new(),
             esp32_iomux: None,
+            esp32_ledc: None,
+            esp32_sens: None,
+            esp32_rtcio: None,
             stm32_ports: ports,
             stm32_afio: Some(afio),
             rst_pin: None,
@@ -831,6 +871,20 @@ impl QemuComp {
         self.last_error = None;
         self.esp32_gpio.state = 0;
         self.esp32_gpio.enable = 0;
+        self.esp32_gpio.state1 = 0;
+        self.esp32_gpio.enable1 = 0;
+        if let Some(m) = &mut self.esp32_iomux {
+            m.reset();
+        }
+        if let Some(l) = &mut self.esp32_ledc {
+            l.reset();
+        }
+        if let Some(s) = &mut self.esp32_sens {
+            s.reset();
+        }
+        if let Some(r) = &mut self.esp32_rtcio {
+            r.reset();
+        }
         for u in &mut self.usarts {
             u.reset();
         }
@@ -1145,6 +1199,9 @@ impl QemuComp {
         for t in &self.twis {
             take(&mut best, t.module.remain(now));
         }
+        if let Some(l) = &self.esp32_ledc {
+            take(&mut best, l.remain(now));
+        }
         if self.is_live() {
             take(
                 &mut best,
@@ -1154,7 +1211,7 @@ impl QemuComp {
         best
     }
 
-    /// Earliest absolute peripheral deadline (USART TX/RX/timeout, SPI, TWI).
+    /// Earliest absolute peripheral deadline (USART TX/RX/timeout, SPI, TWI, LEDC).
     fn next_periph_due(&self) -> Option<u64> {
         let mut best: Option<u64> = None;
         let take = |best: &mut Option<u64>, v: Option<u64>| {
@@ -1170,6 +1227,9 @@ impl QemuComp {
         }
         for t in &self.twis {
             take(&mut best, t.module.due);
+        }
+        if let Some(l) = &self.esp32_ledc {
+            take(&mut best, l.next_due());
         }
         best
     }
@@ -1635,6 +1695,20 @@ impl QemuComp {
             self.deferred_poll = None;
             self.esp32_gpio.state = 0;
             self.esp32_gpio.enable = 0;
+            self.esp32_gpio.state1 = 0;
+            self.esp32_gpio.enable1 = 0;
+            if let Some(m) = &mut self.esp32_iomux {
+                m.reset();
+            }
+            if let Some(l) = &mut self.esp32_ledc {
+                l.reset();
+            }
+            if let Some(s) = &mut self.esp32_sens {
+                s.reset();
+            }
+            if let Some(r) = &mut self.esp32_rtcio {
+                r.reset();
+            }
             for u in &mut self.usarts {
                 u.reset();
             }
@@ -1724,19 +1798,34 @@ impl QemuComp {
             return;
         };
         match ev.action {
-            SimAction::Read => self.read_register(ev),
+            SimAction::Read => self.read_register(ev, now),
             SimAction::Write => self.write_register(ev, now),
             _ => {}
         }
     }
 
-    fn read_register(&mut self, ev: PendingEvent) {
+    fn read_register(&mut self, ev: PendingEvent, now: u64) {
         let val = match ev.kind {
             ModuleKind::Esp32Gpio => self.esp32_read(ev.address),
             ModuleKind::Esp32IoMux => self
                 .esp32_iomux
                 .as_ref()
                 .map(|m| m.read(ev.address.saturating_sub(m.mem_start)))
+                .unwrap_or(0),
+            ModuleKind::Esp32Ledc => self
+                .esp32_ledc
+                .as_ref()
+                .map(|l| l.read(ev.address.saturating_sub(l.mem_start), now, self.apb_freq))
+                .unwrap_or(0),
+            ModuleKind::Esp32Sens => self
+                .esp32_sens
+                .as_ref()
+                .map(|s| s.read(ev.address.saturating_sub(s.mem_start)))
+                .unwrap_or(0),
+            ModuleKind::Esp32RtcIo => self
+                .esp32_rtcio
+                .as_ref()
+                .map(|r| r.read(ev.address.saturating_sub(r.mem_start)))
                 .unwrap_or(0),
             ModuleKind::Stm32Port(n) => self.stm32_read(n as usize, ev.address),
             ModuleKind::Stm32Afio => self
@@ -1756,8 +1845,11 @@ impl QemuComp {
 
     fn write_register(&mut self, ev: PendingEvent, now: u64) {
         match ev.kind {
-            ModuleKind::Esp32Gpio => self.esp32_write(ev.address, ev.value as u32),
+            ModuleKind::Esp32Gpio => self.esp32_write(ev.address, ev.value as u32, now),
             ModuleKind::Esp32IoMux => self.esp32_iomux_write(ev.address, ev.value as u32),
+            ModuleKind::Esp32Ledc => self.esp32_ledc_write(ev.address, ev.value as u32, now),
+            ModuleKind::Esp32Sens => self.esp32_sens_write(ev.address, ev.value as u32),
+            ModuleKind::Esp32RtcIo => self.esp32_rtcio_write(ev.address, ev.value as u32),
             ModuleKind::Stm32Port(n) => self.stm32_write(n as usize, ev.address, ev.value as u32),
             ModuleKind::Stm32Afio => self.stm32_afio_write(ev.address, ev.value as u32),
             ModuleKind::Esp32Usart(n) | ModuleKind::Stm32Usart(n) => {
@@ -1981,6 +2073,20 @@ impl QemuComp {
         self.advance_usarts(until);
         self.advance_spis(until);
         self.advance_twis(until);
+        self.advance_ledc(until);
+    }
+
+    fn advance_ledc(&mut self, until: u64) {
+        let Some(ref mut ledc) = self.esp32_ledc else {
+            return;
+        };
+        let (dirty, irq) = ledc.advance(until, self.apb_freq, &self.esp32_gpio.pad, &mut self.pins);
+        if dirty {
+            self.pins_dirty = true;
+        }
+        if let Some((num, level)) = irq {
+            self.set_interrupt(num, level);
+        }
     }
 
     fn ingest_host_serial(&mut self, now: u64) {
@@ -2190,6 +2296,106 @@ impl QemuComp {
         }
     }
 
+    fn esp32_ledc_write(&mut self, address: u64, value: u32, now: u64) {
+        let apb = self.apb_freq;
+        let Some(ref mut ledc) = self.esp32_ledc else {
+            return;
+        };
+        let offset = address.saturating_sub(ledc.mem_start);
+        let (dirty, irq) = ledc.write(
+            offset,
+            value,
+            now,
+            apb,
+            &self.esp32_gpio.pad,
+            &mut self.pins,
+        );
+        if dirty {
+            self.pins_dirty = true;
+        }
+        if let Some((num, level)) = irq {
+            self.set_interrupt(num, level);
+        }
+        self.write_mem(address, value);
+    }
+
+    fn esp32_sens_write(&mut self, address: u64, value: u32) {
+        let Some(ref mut sens) = self.esp32_sens else {
+            return;
+        };
+        let offset = address.saturating_sub(sens.mem_start);
+        sens.write(offset, value, &self.esp32_gpio.pad, &self.pins);
+        self.write_mem(address, value);
+    }
+
+    fn esp32_rtcio_write(&mut self, address: u64, value: u32) {
+        let update = {
+            let Some(ref mut rtcio) = self.esp32_rtcio else {
+                return;
+            };
+            let offset = address.saturating_sub(rtcio.mem_start);
+            rtcio.write(offset, value)
+        };
+        match update {
+            Some(DacPinUpdate::Drive { gpio, voltage }) => {
+                if let Some(idx) = self.esp32_gpio.pad[gpio] {
+                    let pin = &mut self.pins[idx];
+                    pin.set_pin_mode(PinMode::Output);
+                    pin.set_voltage(voltage);
+                    self.pins_dirty = true;
+                }
+            }
+            Some(DacPinUpdate::Release { gpio }) => {
+                self.restore_esp32_gpio_pin(gpio);
+            }
+            None => {}
+        }
+        self.write_mem(address, value);
+    }
+
+    fn restore_esp32_gpio_pin(&mut self, gpio: usize) {
+        if gpio >= 40 {
+            return;
+        }
+        let Some(idx) = self.esp32_gpio.pad[gpio] else {
+            return;
+        };
+        let (enabled, state) = if gpio < 32 {
+            let mask = 1u32 << gpio;
+            (
+                (self.esp32_gpio.enable & mask) != 0,
+                (self.esp32_gpio.state & mask) != 0,
+            )
+        } else {
+            let mask = 1u32 << (gpio - 32);
+            (
+                (self.esp32_gpio.enable1 & mask) != 0,
+                (self.esp32_gpio.state1 & mask) != 0,
+            )
+        };
+        if enabled {
+            self.pins[idx].set_pin_mode(PinMode::Output);
+            self.pins[idx].set_out_state(state);
+        } else {
+            self.pins[idx].set_pin_mode(PinMode::Input);
+        }
+        self.pins_dirty = true;
+    }
+
+    #[inline]
+    fn is_esp32_dac_active(&self, gpio: usize) -> bool {
+        self.esp32_rtcio
+            .as_ref()
+            .is_some_and(|r| r.is_dac_gpio_active(gpio))
+    }
+
+    #[inline]
+    fn is_esp32_ledc_routed(&self, gpio: usize) -> bool {
+        self.esp32_ledc
+            .as_ref()
+            .is_some_and(|l| l.is_gpio_routed(gpio))
+    }
+
     fn esp32_read(&mut self, address: u64) -> u32 {
         let offset = address.saturating_sub(ESP32_GPIO_START);
         match offset {
@@ -2204,7 +2410,7 @@ impl QemuComp {
         }
     }
 
-    fn esp32_write(&mut self, address: u64, value: u32) {
+    fn esp32_write(&mut self, address: u64, value: u32, now: u64) {
         let offset = address.saturating_sub(ESP32_GPIO_START);
         match offset {
             GPIO_OUT => self.set_gpio_state(value),
@@ -2233,7 +2439,7 @@ impl QemuComp {
                 if let Some(ref mut m) = self.esp32_iomux {
                     m.set_func_out(gpio, value);
                 }
-                self.apply_esp32_func_out(gpio, value);
+                self.apply_esp32_func_out(gpio, value, now);
             }
             _ => {}
         }
@@ -2296,12 +2502,35 @@ impl QemuComp {
         }
     }
 
-    fn apply_esp32_func_out(&mut self, gpio: usize, val: u32) {
+    fn apply_esp32_func_out(&mut self, gpio: usize, val: u32, now: u64) {
         if gpio >= 34 {
             return;
         }
         let sig = (val & 0x1FF) as usize;
+        let inv = (val & (1 << 9)) != 0;
         let pin = self.esp32_gpio.pad[gpio];
+        if (ESP32_LEDC_HS_SIG_OUT0..=ESP32_LEDC_LS_SIG_OUT7).contains(&sig) {
+            let ch = (sig - ESP32_LEDC_HS_SIG_OUT0) as u8;
+            if let Some(ref mut ledc) = self.esp32_ledc {
+                ledc.route_gpio(gpio, ch, inv);
+                if ledc.sync_pins(now, self.apb_freq, &self.esp32_gpio.pad, &mut self.pins) {
+                    self.pins_dirty = true;
+                }
+            }
+            return;
+        }
+        let was_ledc = self
+            .esp32_ledc
+            .as_mut()
+            .is_some_and(|l| l.unroute_gpio(gpio));
+        if was_ledc {
+            if let Some(ref mut ledc) = self.esp32_ledc {
+                let _ = ledc.sync_pins(now, self.apb_freq, &self.esp32_gpio.pad, &mut self.pins);
+            }
+            if !self.is_esp32_dac_active(gpio) {
+                self.restore_esp32_gpio_pin(gpio);
+            }
+        }
         match sig {
             14 => {
                 if let Some(u) = self.usarts.first_mut() {
@@ -2404,12 +2633,15 @@ impl QemuComp {
         }
         let mut changed = self.esp32_gpio.state ^ new_state;
         self.esp32_gpio.state = new_state;
-        self.pins_dirty = true;
         while changed != 0 {
             let i = changed.trailing_zeros() as usize;
             let mask = 1u32 << i;
-            if let Some(idx) = self.esp32_gpio.pad[i] {
+            if !self.is_esp32_ledc_routed(i)
+                && !self.is_esp32_dac_active(i)
+                && let Some(idx) = self.esp32_gpio.pad[i]
+            {
                 self.pins[idx].set_out_state(new_state & mask != 0);
+                self.pins_dirty = true;
             }
             changed &= !mask;
         }
@@ -2421,17 +2653,21 @@ impl QemuComp {
         }
         let mut changed = self.esp32_gpio.enable ^ new_enable;
         self.esp32_gpio.enable = new_enable;
-        self.pins_dirty = true;
         while changed != 0 {
             let i = changed.trailing_zeros() as usize;
             let mask = 1u32 << i;
-            if let Some(idx) = self.esp32_gpio.pad[i] {
+            if !self.is_esp32_dac_active(i)
+                && let Some(idx) = self.esp32_gpio.pad[i]
+            {
                 if new_enable & mask != 0 {
                     self.pins[idx].set_pin_mode(PinMode::Output);
-                    self.pins[idx].set_out_state(self.esp32_gpio.state & mask != 0);
-                } else {
+                    if !self.is_esp32_ledc_routed(i) {
+                        self.pins[idx].set_out_state(self.esp32_gpio.state & mask != 0);
+                    }
+                } else if !self.is_esp32_ledc_routed(i) {
                     self.pins[idx].set_pin_mode(PinMode::Input);
                 }
+                self.pins_dirty = true;
             }
             changed &= !mask;
         }
@@ -2444,12 +2680,15 @@ impl QemuComp {
         }
         let mut changed = self.esp32_gpio.state1 ^ new_state;
         self.esp32_gpio.state1 = new_state;
-        self.pins_dirty = true;
         while changed != 0 {
             let bit = changed.trailing_zeros() as usize;
             let mask = 1u32 << bit;
-            if let Some(idx) = self.esp32_gpio.pad[32 + bit] {
+            let gpio = 32 + bit;
+            if !self.is_esp32_ledc_routed(gpio)
+                && let Some(idx) = self.esp32_gpio.pad[gpio]
+            {
                 self.pins[idx].set_out_state(new_state & mask != 0);
+                self.pins_dirty = true;
             }
             changed &= !mask;
         }
@@ -2462,17 +2701,20 @@ impl QemuComp {
         }
         let mut changed = self.esp32_gpio.enable1 ^ new_enable;
         self.esp32_gpio.enable1 = new_enable;
-        self.pins_dirty = true;
         while changed != 0 {
             let bit = changed.trailing_zeros() as usize;
             let mask = 1u32 << bit;
-            if let Some(idx) = self.esp32_gpio.pad[32 + bit] {
+            let gpio = 32 + bit;
+            if let Some(idx) = self.esp32_gpio.pad[gpio] {
                 if new_enable & mask != 0 {
                     self.pins[idx].set_pin_mode(PinMode::Output);
-                    self.pins[idx].set_out_state(self.esp32_gpio.state1 & mask != 0);
-                } else {
+                    if !self.is_esp32_ledc_routed(gpio) {
+                        self.pins[idx].set_out_state(self.esp32_gpio.state1 & mask != 0);
+                    }
+                } else if !self.is_esp32_ledc_routed(gpio) {
                     self.pins[idx].set_pin_mode(PinMode::Input);
                 }
+                self.pins_dirty = true;
             }
             changed &= !mask;
         }
@@ -2480,7 +2722,7 @@ impl QemuComp {
 
     #[cfg(test)]
     pub(crate) fn esp32_write_for_test(&mut self, address: u64, value: u32) {
-        self.esp32_write(address, value);
+        self.esp32_write(address, value, 0);
     }
 
     #[cfg(test)]
@@ -4014,5 +4256,311 @@ mod tests {
                 "each blink half-period should be ~100 ms (within 1 frame), got {dt} ps in {edges:?}"
             );
         }
+    }
+
+    #[test]
+    fn esp32_ledc_pwm_hs_and_ls_toggle_and_static_short_circuit() {
+        let mut c = Circuit::new();
+        c.add_qemu_esp32("Esp32-1")
+            .add_resistor("R1", 1000.0)
+            .add_ground("Gnd")
+            .connect("Esp32-1-G02", "R1-lPin")
+            .connect("R1-rPin", "Gnd-Gnd");
+        c.solve().unwrap();
+
+        let inject_write = |c: &mut Circuit, addr: u64, val: u32| {
+            let now = c.circ_time;
+            let q = c.qemu_mut("Esp32-1").unwrap();
+            q.post(SimAction::Write, addr, u64::from(val), now);
+            let _ = q.run_event(&|_| 0.0, now);
+        };
+        let inject_read = |c: &mut Circuit, addr: u64| -> u32 {
+            let now = c.circ_time;
+            let q = c.qemu_mut("Esp32-1").unwrap();
+            q.post(SimAction::Read, addr, 0, now);
+            let _ = q.run_event(&|_| 0.0, now);
+            q.arena.reg_data as u32
+        };
+
+        // Route GPIO2 -> LEDC_HS_SIG_OUT0 (sig 71).
+        inject_write(
+            &mut c,
+            ESP32_GPIO_START + GPIO_FUNC_OUT_SEL_CFG_BASE + 2 * 4,
+            71,
+        );
+
+        // Configure HSTIMER0: 8-bit resolution (max_ticks=256), APB 80 MHz (tick_sel=1),
+        // clock_divider = 312.5 * 256 = 80_000 => 1000 Hz (period = 1 ms = 1_000_000_000 ps).
+        let div_256 = 80_000u32;
+        let timer_conf = 8 | (div_256 << 5) | (1 << 25);
+        inject_write(&mut c, ESP32_LEDC_START + 0x140, timer_conf);
+
+        // Configure HSCH0: timer 0, sig_out_en=1, duty = 64/256 (25% -> 250 us high, 750 us low).
+        inject_write(&mut c, ESP32_LEDC_START + 0x00, 1 << 2);
+        inject_write(&mut c, ESP32_LEDC_START + 0x04, 0); // hpoint = 0
+        inject_write(&mut c, ESP32_LEDC_START + 0x08, 64 << 4);
+        // ESP-IDF non-fade update: duty_num=1, duty_cycle=1, duty_scale=0, duty_start=1.
+        inject_write(
+            &mut c,
+            ESP32_LEDC_START + 0x0C,
+            (1 << 31) | (1 << 20) | (1 << 10),
+        );
+
+        // duty_start (bit 31) must self-clear immediately so ESP-IDF never stalls.
+        assert_eq!(inject_read(&mut c, ESP32_LEDC_START + 0x0C) & (1 << 31), 0);
+        // DUTY_R reflects latched duty.
+        assert_eq!(inject_read(&mut c, ESP32_LEDC_START + 0x10), 64 << 4);
+        // First scheduled edge is falling edge at t0 + 250 us.
+        let t0 = c.circ_time;
+        assert_eq!(
+            c.qemu_mut("Esp32-1")
+                .unwrap()
+                .esp32_ledc
+                .as_ref()
+                .unwrap()
+                .next_due(),
+            Some(t0 + 250_000_000)
+        );
+        c.update().unwrap();
+        assert!(
+            c.pin_voltage("Esp32-1-G02").unwrap() > 2.5,
+            "G02 should start HIGH"
+        );
+
+        // Step past 250 us -> should fall LOW, next edge at 1000 us.
+        c.run_ps(300_000_000).unwrap();
+        assert!(
+            c.pin_voltage("Esp32-1-G02").unwrap() < 0.5,
+            "G02 should fall LOW at 250 us"
+        );
+
+        // Step past 1000 us -> should rise HIGH again.
+        c.run_ps(750_000_000).unwrap();
+        assert!(
+            c.pin_voltage("Esp32-1-G02").unwrap() > 2.5,
+            "G02 should rise HIGH at 1000 us"
+        );
+
+        // 0% duty short-circuits to static LOW with zero scheduled events.
+        inject_write(&mut c, ESP32_LEDC_START + 0x08, 0);
+        inject_write(
+            &mut c,
+            ESP32_LEDC_START + 0x0C,
+            (1 << 31) | (1 << 20) | (1 << 10),
+        );
+        assert_eq!(
+            c.qemu_mut("Esp32-1")
+                .unwrap()
+                .esp32_ledc
+                .as_ref()
+                .unwrap()
+                .next_due(),
+            None
+        );
+        c.re_solve().unwrap();
+        assert!(c.pin_voltage("Esp32-1-G02").unwrap() < 0.5);
+
+        // 100% duty short-circuits to static HIGH with zero scheduled events.
+        inject_write(&mut c, ESP32_LEDC_START + 0x08, 256 << 4);
+        inject_write(
+            &mut c,
+            ESP32_LEDC_START + 0x0C,
+            (1 << 31) | (1 << 20) | (1 << 10),
+        );
+        assert_eq!(
+            c.qemu_mut("Esp32-1")
+                .unwrap()
+                .esp32_ledc
+                .as_ref()
+                .unwrap()
+                .next_due(),
+            None
+        );
+        c.re_solve().unwrap();
+        assert!(c.pin_voltage("Esp32-1-G02").unwrap() > 2.5);
+
+        // Low-speed channel 0 (LEDC_LS_SIG_OUT0 = 79) with APB slow clock (LEDC_CONF_REG = 1).
+        inject_write(&mut c, ESP32_LEDC_START + 0x190, 1);
+        inject_write(
+            &mut c,
+            ESP32_GPIO_START + GPIO_FUNC_OUT_SEL_CFG_BASE + 2 * 4,
+            79,
+        );
+        // LSTIMER0 at 0x160 with low_speed_update (bit 26).
+        inject_write(&mut c, ESP32_LEDC_START + 0x160, timer_conf | (1 << 26));
+        assert_eq!(inject_read(&mut c, ESP32_LEDC_START + 0x160) & (1 << 26), 0);
+        // LSCH0 at 0xA0: timer 0, sig_out_en=1, low_speed_update (bit 4), 50% duty.
+        inject_write(&mut c, ESP32_LEDC_START + 0xA8, 128 << 4);
+        inject_write(
+            &mut c,
+            ESP32_LEDC_START + 0xAC,
+            (1 << 31) | (1 << 20) | (1 << 10),
+        );
+        inject_write(&mut c, ESP32_LEDC_START + 0xA0, (1 << 2) | (1 << 4));
+        assert_eq!(inject_read(&mut c, ESP32_LEDC_START + 0xA0) & (1 << 4), 0);
+        assert!(
+            c.qemu_mut("Esp32-1")
+                .unwrap()
+                .esp32_ledc
+                .as_ref()
+                .unwrap()
+                .next_due()
+                .is_some()
+        );
+
+        // Unrouting GPIO2 back to normal GPIO (sig 0x100) cancels LEDC events.
+        inject_write(
+            &mut c,
+            ESP32_GPIO_START + GPIO_FUNC_OUT_SEL_CFG_BASE + 2 * 4,
+            0x100,
+        );
+        assert_eq!(
+            c.qemu_mut("Esp32-1")
+                .unwrap()
+                .esp32_ledc
+                .as_ref()
+                .unwrap()
+                .next_due(),
+            None
+        );
+    }
+
+    #[test]
+    fn esp32_dac_drives_analog_voltage_and_adc_reads_divided_circuit_voltage() {
+        // Wire DAC1 (G25) -> 10k -> node -> 10k -> GND, and tap the midpoint into
+        // ADC1_CH6 (G34) and ADC2_CH0 (G04). Midpoint is half of DAC1 output.
+        let mut c = Circuit::new();
+        c.add_qemu_esp32("Esp32-1")
+            .add_resistor("Rtop", 10_000.0)
+            .add_resistor("Rbot", 10_000.0)
+            .add_ground("Gnd")
+            .connect("Esp32-1-G25", "Rtop-lPin")
+            .connect("Rtop-rPin", "Rbot-lPin")
+            .connect("Rtop-rPin", "Esp32-1-G34")
+            .connect("Rtop-rPin", "Esp32-1-G04")
+            .connect("Rbot-rPin", "Gnd-Gnd");
+        c.solve().unwrap();
+
+        let write_reg = |c: &mut Circuit, addr: u64, val: u32| {
+            let now = c.circ_time;
+            c.re_solve().unwrap();
+            let pin_volts: Vec<(String, f64)> = c
+                .qemu_mut("Esp32-1")
+                .unwrap()
+                .pins
+                .iter()
+                .map(|p| (p.id.clone(), p.out_volt()))
+                .collect();
+            let solved: Vec<f64> = pin_volts
+                .iter()
+                .map(|(id, fallback)| c.pin_voltage(id).unwrap_or(*fallback))
+                .collect();
+            let q = c.qemu_mut("Esp32-1").unwrap();
+            for (p, v) in q.pins.iter_mut().zip(solved) {
+                let _ = p.get_inp_state(v);
+            }
+            q.post(SimAction::Write, addr, u64::from(val), now);
+            let _ = q.process_pending();
+        };
+        let read_reg = |c: &mut Circuit, addr: u64| -> u32 {
+            let now = c.circ_time;
+            let q = c.qemu_mut("Esp32-1").unwrap();
+            q.post(SimAction::Read, addr, 0, now);
+            let _ = q.process_pending();
+            q.arena.reg_data as u32
+        };
+
+        // Power on DAC1 (GPIO25) with code 255 -> 3.3 V; midpoint should be ~1.65 V.
+        // RTC_IO_PAD_DAC1_REG = RTCIO + 0x84: dac_xpd_force (bit 10) | xpd_dac (bit 18) | code << 19.
+        let dac_val = (1 << 10) | (1 << 18) | (255 << 19);
+        write_reg(&mut c, ESP32_RTCIO_START + 0x84, dac_val);
+        // Clearing digital GPIO25 enable (as ESP-IDF dac_oneshot_new_channel does)
+        // must NOT turn off the analog DAC output.
+        write_reg(&mut c, ESP32_GPIO_START + GPIO_ENABLE_W1TC, 1 << 25);
+        c.re_solve().unwrap();
+
+        let v_dac = c.pin_voltage("Esp32-1-G25").unwrap();
+        let v_mid = c.pin_voltage("Esp32-1-G34").unwrap();
+        assert!(
+            (v_dac - 3.3).abs() < 0.02,
+            "DAC1=255 expected ~3.3V, got {v_dac}"
+        );
+        assert!(
+            (v_mid - 1.65).abs() < 0.02,
+            "midpoint expected ~1.65V, got {v_mid}"
+        );
+
+        // Configure ADC1: 12-bit, sar1_data_inv=1 (bit 28), atten=11dB (default 3 -> 3.3V full scale).
+        write_reg(&mut c, ESP32_SENS_START + 0x00, (3 << 16) | (1 << 28));
+        // meas_status [29:22] in SENS_SAR_SLAVE_ADDR1_REG (0x3C) must read 0.
+        assert_eq!((read_reg(&mut c, ESP32_SENS_START + 0x3C) >> 22) & 0xFF, 0);
+        // Trigger ADC1 channel 6 (GPIO34): en_pad_force (31) | (1<<6)<<19 | start_force (18) | start (17).
+        let start1_low = (1 << 31) | ((1 << 6) << 19) | (1 << 18);
+        write_reg(&mut c, ESP32_SENS_START + 0x54, start1_low);
+        write_reg(&mut c, ESP32_SENS_START + 0x54, start1_low | (1 << 17));
+        let res1 = read_reg(&mut c, ESP32_SENS_START + 0x54);
+        assert_ne!(
+            res1 & (1 << 16),
+            0,
+            "ADC1 done bit should be set immediately"
+        );
+        let adc1_code = res1 & 0xFFFF;
+        assert!(
+            (adc1_code as i32 - 2048).abs() <= 20,
+            "1.65V at 11dB 12-bit expected ~2048, got {adc1_code}"
+        );
+
+        // Switch ADC1 channel 6 to 6dB attenuation (code 2 -> 2.2V full scale): 1.65 / 2.2 * 4095 ≈ 3071.
+        let atten_6db = !(0x3u32 << (6 * 2)) | (2u32 << (6 * 2));
+        write_reg(&mut c, ESP32_SENS_START + 0x34, atten_6db);
+        write_reg(&mut c, ESP32_SENS_START + 0x54, start1_low);
+        write_reg(&mut c, ESP32_SENS_START + 0x54, start1_low | (1 << 17));
+        let adc1_6db = read_reg(&mut c, ESP32_SENS_START + 0x54) & 0xFFFF;
+        assert!(
+            (adc1_6db as i32 - 3071).abs() <= 25,
+            "1.65V at 6dB 12-bit expected ~3071, got {adc1_6db}"
+        );
+
+        // Configure ADC2: 10-bit (sample_bit=1), sar2_data_inv=1 (bit 29), atten=11dB (3.3V), channel 0 (GPIO04).
+        write_reg(&mut c, ESP32_SENS_START + 0x90, (1 << 16) | (1 << 29));
+        let start2_low = (1 << 31) | ((1 << 0) << 19) | (1 << 18);
+        write_reg(&mut c, ESP32_SENS_START + 0x94, start2_low);
+        write_reg(&mut c, ESP32_SENS_START + 0x94, start2_low | (1 << 17));
+        let res2 = read_reg(&mut c, ESP32_SENS_START + 0x94);
+        assert_ne!(
+            res2 & (1 << 16),
+            0,
+            "ADC2 done bit should be set immediately"
+        );
+        let adc2_code = res2 & 0xFFFF;
+        assert!(
+            (adc2_code as i32 - 512).abs() <= 8,
+            "1.65V at 11dB 10-bit expected ~512, got {adc2_code}"
+        );
+
+        // Lower DAC1 to code 128 (~1.656V) -> midpoint ~0.828V -> ADC2 10-bit ~257.
+        write_reg(
+            &mut c,
+            ESP32_RTCIO_START + 0x84,
+            (1 << 10) | (1 << 18) | (128 << 19),
+        );
+        c.re_solve().unwrap();
+        let v_dac_half = c.pin_voltage("Esp32-1-G25").unwrap();
+        assert!(
+            (v_dac_half - 1.656).abs() < 0.03,
+            "DAC1=128 expected ~1.656V, got {v_dac_half}"
+        );
+        write_reg(&mut c, ESP32_SENS_START + 0x94, start2_low);
+        write_reg(&mut c, ESP32_SENS_START + 0x94, start2_low | (1 << 17));
+        let adc2_half = read_reg(&mut c, ESP32_SENS_START + 0x94) & 0xFFFF;
+        assert!(
+            (adc2_half as i32 - 257).abs() <= 8,
+            "0.828V at 11dB 10-bit expected ~257, got {adc2_half}"
+        );
+
+        // Power down DAC1 -> GPIO25 releases back to Input (floating/pulled to 0V through divider).
+        write_reg(&mut c, ESP32_RTCIO_START + 0x84, 0);
+        c.re_solve().unwrap();
+        assert!(c.pin_voltage("Esp32-1-G25").unwrap() < 0.05);
     }
 }

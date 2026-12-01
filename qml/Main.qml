@@ -99,7 +99,9 @@ ApplicationWindow {
     rightPadding: 0
     bottomPadding: 0
 
-    visible: true
+    // Stage initial geometry in Component.onCompleted before showing so the
+    // native window opens once at its display-scaled size without jumping.
+    visible: false
     minimumWidth: App.minWindowWidth + win.linuxShadowMargin * 2
     minimumHeight: App.minWindowHeight + win.linuxShadowMargin * 2
     // setCustomMargins grows a Wayland window by the gutter. X11 does not, so only X11 adds it here.
@@ -1439,10 +1441,10 @@ ApplicationWindow {
         SimulatorLog.setDark(isDark)
         CompilerLog.setDark(isDark)
         InfoWidget.updateThemeColors(isDark)
+        win.show()
         App.installNativeChrome()
         Qt.callLater(titleBar.refreshChrome)
         CircuitPanel.installNativeChrome()
-        win.show()
         win.raise()
         win.requestActivate()
         AppMenuBar.setHasProject(FileBrowser.hasProject)

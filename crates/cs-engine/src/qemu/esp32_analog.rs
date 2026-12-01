@@ -566,7 +566,7 @@ impl Esp32Sens {
     pub fn new(mem_start: u64) -> Self {
         let mut regs = [0u32; 256];
         // Hardware reset defaults from `soc/sens_reg.h`.
-        regs[0x00 / 4] = (3 << 16) | (1 << 18) | (9 << 8) | 2; // SAR_READ_CTRL
+        regs[0] = (3 << 16) | (1 << 18) | (9 << 8) | 2; // SAR_READ_CTRL (0x00)
         regs[0x08 / 4] = (10 << 16) | 10; // SAR_MEAS_WAIT1
         regs[0x0C / 4] = (2 << 20) | 10; // SAR_MEAS_WAIT2
         regs[0x10 / 4] = (7 << 24) | (7 << 16) | (3 << 12) | (3 << 8) | (8 << 4) | 0xF; // SAR_MEAS_CTRL
@@ -668,7 +668,7 @@ impl Esp32Sens {
             .unwrap_or(0.0);
 
         let (read_ctrl, atten_reg, inv_bit) = if unit == 0 {
-            (self.regs[0x00 / 4], self.regs[0x34 / 4], 28u32)
+            (self.regs[0], self.regs[0x34 / 4], 28u32)
         } else {
             (self.regs[0x90 / 4], self.regs[0x38 / 4], 29u32)
         };
@@ -745,8 +745,8 @@ impl Esp32RtcIo {
             return None;
         }
         match offset {
-            0x04 => self.regs[0x00 / 4] |= value,
-            0x08 => self.regs[0x00 / 4] &= !value,
+            0x04 => self.regs[0] |= value,
+            0x08 => self.regs[0] &= !value,
             0x10 => self.regs[0x0C / 4] |= value,
             0x14 => self.regs[0x0C / 4] &= !value,
             0x1C => self.regs[0x18 / 4] |= value,

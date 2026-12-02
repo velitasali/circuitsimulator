@@ -250,8 +250,9 @@ const BCD_DISPLAY: &str = circuit!(
 <item itemtype="Ground" CircId="GNDR" Pos="136,120" />
 <item itemtype="FixedVolt" CircId="V1" Voltage="5 V" Pos="200,32" />
 <item itemtype="BcdTo7S" CircId="DEC" Pos="280,72" />
-<item itemtype="SevenSegment" CircId="DISP" Pos="420,72" />
-<item itemtype="Ground" CircId="GND" Pos="428,144" />
+<item itemtype="ResistorDip" CircId="R1" Size="7" Resistance="100 Ω" Pos="352,72" />
+<item itemtype="SevenSegment" CircId="DISP" Pos="424,72" />
+<item itemtype="Ground" CircId="GND" Pos="432,144" />
 <item itemtype="Connector" CircId="c1" startpinid="CLK-outnod" endpinid="CTR-Pin_clk" pointList="56,64,136,64" />
 <item itemtype="Connector" CircId="c2" startpinid="CTR-Pin_rst" endpinid="GNDR-Gnd" pointList="136,72,136,104" />
 <item itemtype="Connector" CircId="c3" startpinid="CTR-out0" endpinid="DEC-in0" pointList="184,64,256,64" />
@@ -259,14 +260,21 @@ const BCD_DISPLAY: &str = circuit!(
 <item itemtype="Connector" CircId="c5" startpinid="CTR-out2" endpinid="DEC-in2" pointList="184,80,256,80" />
 <item itemtype="Connector" CircId="c6" startpinid="CTR-out3" endpinid="DEC-in3" pointList="184,88,256,88" />
 <item itemtype="Connector" CircId="c7" startpinid="V1-outnod" endpinid="DEC-in4" pointList="216,32,272,32" />
-<item itemtype="Connector" CircId="c8" startpinid="DEC-out0" endpinid="DISP-pin_a" pointList="304,48,396,48" />
-<item itemtype="Connector" CircId="c9" startpinid="DEC-out1" endpinid="DISP-pin_b" pointList="304,56,396,56" />
-<item itemtype="Connector" CircId="c10" startpinid="DEC-out2" endpinid="DISP-pin_c" pointList="304,64,396,64" />
-<item itemtype="Connector" CircId="c11" startpinid="DEC-out3" endpinid="DISP-pin_d" pointList="304,72,396,72" />
-<item itemtype="Connector" CircId="c12" startpinid="DEC-out4" endpinid="DISP-pin_e" pointList="304,80,396,80" />
-<item itemtype="Connector" CircId="c13" startpinid="DEC-out5" endpinid="DISP-pin_f" pointList="304,88,396,88" />
-<item itemtype="Connector" CircId="c14" startpinid="DEC-out6" endpinid="DISP-pin_g" pointList="304,96,396,96" />
-<item itemtype="Connector" CircId="c15" startpinid="DISP-pin_commona" endpinid="GND-Gnd" pointList="428,104,428,128" />
+<item itemtype="Connector" CircId="c8" startpinid="DEC-out0" endpinid="R1-lPin0" pointList="304,48,336,48" />
+<item itemtype="Connector" CircId="c9" startpinid="DEC-out1" endpinid="R1-lPin1" pointList="304,56,336,56" />
+<item itemtype="Connector" CircId="c10" startpinid="DEC-out2" endpinid="R1-lPin2" pointList="304,64,336,64" />
+<item itemtype="Connector" CircId="c11" startpinid="DEC-out3" endpinid="R1-lPin3" pointList="304,72,336,72" />
+<item itemtype="Connector" CircId="c12" startpinid="DEC-out4" endpinid="R1-lPin4" pointList="304,80,336,80" />
+<item itemtype="Connector" CircId="c13" startpinid="DEC-out5" endpinid="R1-lPin5" pointList="304,88,336,88" />
+<item itemtype="Connector" CircId="c14" startpinid="DEC-out6" endpinid="R1-lPin6" pointList="304,96,336,96" />
+<item itemtype="Connector" CircId="c15" startpinid="R1-rPin0" endpinid="DISP-pin_a" pointList="368,48,400,48" />
+<item itemtype="Connector" CircId="c16" startpinid="R1-rPin1" endpinid="DISP-pin_b" pointList="368,56,400,56" />
+<item itemtype="Connector" CircId="c17" startpinid="R1-rPin2" endpinid="DISP-pin_c" pointList="368,64,400,64" />
+<item itemtype="Connector" CircId="c18" startpinid="R1-rPin3" endpinid="DISP-pin_d" pointList="368,72,400,72" />
+<item itemtype="Connector" CircId="c19" startpinid="R1-rPin4" endpinid="DISP-pin_e" pointList="368,80,400,80" />
+<item itemtype="Connector" CircId="c20" startpinid="R1-rPin5" endpinid="DISP-pin_f" pointList="368,88,400,88" />
+<item itemtype="Connector" CircId="c21" startpinid="R1-rPin6" endpinid="DISP-pin_g" pointList="368,96,400,96" />
+<item itemtype="Connector" CircId="c22" startpinid="DISP-pin_commona" endpinid="GND-Gnd" pointList="432,104,432,128" />
 </circuit>
 "#
 );
@@ -375,7 +383,7 @@ pub fn get(id: &str) -> Option<&'static Example> {
 mod tests {
     use super::*;
     use crate::Circuit;
-    use crate::canvas::Scene;
+    use crate::canvas::{Canvas, Point, Scene};
 
     fn loaded(id: &str) -> Circuit {
         let ex = get(id).unwrap_or_else(|| panic!("missing {id}"));
@@ -407,7 +415,7 @@ mod tests {
         circuit
     }
 
-    fn pin_world(scene: &Scene, id: &str) -> crate::canvas::Point {
+    fn pin_world(scene: &Scene, id: &str) -> Point {
         for it in scene.items() {
             for p in it.pins() {
                 if p.id == id {
@@ -432,6 +440,16 @@ mod tests {
             let mut direct = Circuit::from_circ1(ex.circ1).expect(ex.id);
             direct.solve().expect(ex.id);
             let _ = loaded(ex.id);
+
+            let mut canvas = Canvas::empty();
+            canvas.load_circ1(ex.circ1, None).expect(ex.id);
+            canvas.power_on();
+            assert!(
+                canvas.overload_states().is_empty(),
+                "{} triggered overload on power-on: {:?}",
+                ex.id,
+                canvas.overload_states()
+            );
         }
 
         let div = loaded("voltage-divider");
@@ -486,11 +504,16 @@ mod tests {
             volts(&count, "DISP-pin_g")
         );
 
-        let mut canvas = crate::canvas::Canvas::empty();
+        let mut canvas = Canvas::empty();
         canvas
             .load_circ1(get("bcd-display").unwrap().circ1, None)
             .unwrap();
         canvas.power_on();
+        assert!(
+            canvas.item_overload_state("DISP").is_none(),
+            "DISP overloaded on start: {:?}",
+            canvas.item_overload_state("DISP")
+        );
         let start = canvas
             .readings()
             .get("DISP")
@@ -501,6 +524,11 @@ mod tests {
         let mut advanced = false;
         for _ in 0..200 {
             canvas.tick();
+            assert!(
+                canvas.item_overload_state("DISP").is_none(),
+                "DISP overloaded during tick: {:?}",
+                canvas.item_overload_state("DISP")
+            );
             let reading = canvas
                 .readings()
                 .get("DISP")

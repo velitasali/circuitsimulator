@@ -572,6 +572,14 @@ fn build_menus(
                     false,
                     c,
                 ),
+                item(
+                    "view.focusScopes",
+                    &t("Oscilloscopes"),
+                    true,
+                    false,
+                    false,
+                    c,
+                ),
                 sep(),
                 item("view.sidePanel", &t("Side Panel"), true, false, false, c),
                 item(
@@ -1226,6 +1234,7 @@ mod tests {
             ("view.zoomFit", "Ctrl+9"),
             ("view.zoomOne", "Ctrl+0"),
             ("view.showGrid", "G"),
+            ("view.focusScopes", "Ctrl+Shift+G"),
             ("view.sidePanel", "Ctrl+B"),
             ("sim.power", "F8"),
             ("sim.pause", "F9"),

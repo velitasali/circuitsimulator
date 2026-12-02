@@ -23,6 +23,7 @@ use crate::CircSettings;
 use crate::canvas::geom::Point;
 use crate::canvas::wire::Wire;
 use crate::elements::Comp;
+use crate::instruments::WireScope;
 
 #[derive(Clone, Debug)]
 pub struct Scene {
@@ -35,6 +36,7 @@ pub struct Scene {
     pub(crate) next_wire: u32,
     pub(crate) settings: CircSettings,
     pub inverted_pins: HashSet<String>,
+    pub(crate) wire_scopes: Vec<WireScope>,
 }
 
 impl Default for Scene {
@@ -53,6 +55,7 @@ impl Scene {
             next_wire: 1,
             settings: CircSettings::default(),
             inverted_pins: HashSet::new(),
+            wire_scopes: Vec::new(),
         }
     }
 

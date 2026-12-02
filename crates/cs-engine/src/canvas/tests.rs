@@ -2946,6 +2946,7 @@ fn test_node_drawing_and_color_matching() {
         tunnel_color2: Color::rgb(0, 0, 0),
         tunnel_color3: Color::rgb(0, 0, 0),
         component_id_text: Color::rgb(0, 0, 139),
+        component_val_text: Color::rgb(139, 0, 0),
         pin_open_high: Color::rgb(0, 0, 0),
         meter_display: Color::rgb(0, 0, 0),
         msg_warn: Color::rgb(0, 0, 0),
@@ -4422,4 +4423,165 @@ fn corner_resize_guards_text_multi_select_and_low_zoom_dirty_rect() {
     let dirty_zoomed_out = dirty::item_dirty_rect_at_zoom(rect_item, 0.2);
     assert!(dirty_zoomed_out.w > dirty_normal.w + 10.0);
     assert!(dirty_zoomed_out.h > dirty_normal.h + 10.0);
+}
+
+#[test]
+fn wire_meter_toggle_persists_formats_and_paints() {
+    let sim1 = r#"<circuit version="1.0.0">
+<item itemtype="FixedVolt" CircId="Fixed Voltage-1" Pos="0,0" Voltage="5 V" />
+<item itemtype="Resistor" CircId="Resistor-1" Pos="80,0" Resistance="1000 Ω" />
+<item itemtype="Ground" CircId="Ground-1" Pos="160,0" />
+<item itemtype="Connector" CircId="Wire-1" startpinid="Fixed Voltage-1-outnod" endpinid="Resistor-1-lPin" pointList="0,0,80,0" />
+<item itemtype="Connector" CircId="Wire-2" startpinid="Resistor-1-rPin" endpinid="Ground-1-Gnd" pointList="80,0,160,0" />
+</circuit>"#;
+    let mut c = Canvas::empty();
+    c.load_circ1(sim1, None).expect("valid sim1");
+
+    // Select Wire-1 and toggle its meter on.
+    c.select_only_wire(0);
+    assert_eq!(c.selected_wire_id(), Some("Wire-1"));
+    assert!(!c.selected_wire_has_meter());
+
+    let ch = c.toggle_selected_wire_meter();
+    assert!(ch.wires);
+    assert!(ch.history);
+    assert!(c.selected_wire_has_meter());
+
+    // Stopped state shows placeholder readout without '|' separator.
+    let w1 = &c.scene().wires()[0];
+    assert_eq!(
+        c.wire_meter_values(w1),
+        Some(("-- V".into(), "-- A".into()))
+    );
+    assert_eq!(c.wire_meter_text(w1).as_deref(), Some("-- V\n-- A"));
+
+    // Dirty rect expands to include the meter readout.
+    let base_rect = w1.bounds().adjust(-4.0, -4.0, 4.0, 4.0);
+    let meter_rect = dirty::wire_dirty_rect(w1);
+    assert!(meter_rect.h > base_rect.h + 10.0);
+
+    // .sim1 round-trip preserves showMeter.
+    let saved = c.to_circ1();
+    assert!(saved.contains("showMeter=\"true\""));
+    let reloaded = Scene::from_circ1(&saved).expect("round-trip sim1");
+    assert!(reloaded.wires()[0].show_meter);
+    assert!(!reloaded.wires()[1].show_meter);
+
+    // Running simulation formats live voltage and current without container or '|'.
+    c.power_on();
+    c.tick();
+    let w1 = &c.scene().wires()[0];
+    let (v_text, i_text) = c.wire_meter_values(w1).expect("live meter values");
+    assert!(v_text.contains("5 V"), "expected 5 V in {v_text}");
+    assert!(i_text.contains("5 mA"), "expected 5 mA in {i_text}");
+
+    let svg = export::svg_string(&c, &Palette::light());
+    assert!(svg.contains("5 V"), "expected 5 V in rendered SVG");
+    assert!(svg.contains("5 mA"), "expected 5 mA in rendered SVG");
+    assert!(
+        !svg.contains('|'),
+        "wire meter should not render a '|' separator"
+    );
+
+    // Undo restores show_meter = false.
+    c.undo();
+    assert!(!c.scene().wires()[0].show_meter);
+}
+
+#[test]
+fn wire_scopes_sample_live_and_prune_on_delete() {
+    let sim1 = r#"<circuit version="1.0.0">
+<item itemtype="FixedVolt" CircId="Fixed Voltage-1" Pos="0,0" Voltage="5 V" />
+<item itemtype="Resistor" CircId="Resistor-1" Pos="80,0" Resistance="1000 Ω" />
+<item itemtype="Ground" CircId="Ground-1" Pos="160,0" />
+<item itemtype="Connector" CircId="Wire-1" startpinid="Fixed Voltage-1-outnod" endpinid="Resistor-1-lPin" pointList="0,0,80,0" />
+<item itemtype="Connector" CircId="Wire-2" startpinid="Resistor-1-rPin" endpinid="Ground-1-Gnd" pointList="80,0,160,0" />
+</circuit>"#;
+    let mut c = Canvas::empty();
+    c.load_circ1(sim1, None).expect("valid sim1");
+
+    // Start simulation first, then attach a wire to a new scope live.
+    c.power_on();
+    let (scope_id, ch) = c.add_wire_to_new_scope("Wire-1");
+    let scope_id = scope_id.expect("scope created");
+    assert!(ch.plots);
+    assert_eq!(c.wire_scopes().len(), 1);
+    assert_eq!(c.wire_scopes()[0].name, "Scope 1");
+    assert_eq!(c.wire_scopes()[0].wire_ids, vec!["Wire-1"]);
+
+    // Per-scope Time / Div and Time Pos update cleanly.
+    let td_ch = c.set_wire_scope_time_div(&scope_id, 5e-4);
+    assert!(td_ch.plots);
+    assert!((c.wire_scopes()[0].time_div - 5e-4).abs() < 1e-12);
+    let tp_ch = c.set_wire_scope_time_pos(&scope_id, 2.5e-4);
+    assert!(tp_ch.plots);
+    assert!((c.wire_scopes()[0].time_pos - 2.5e-4).abs() < 1e-12);
+
+    // Add second wire to the same scope.
+    let ch2 = c.toggle_wire_in_scope("Wire-2", &scope_id);
+    assert!(ch2.plots);
+    assert_eq!(c.wire_scopes()[0].wire_ids, vec!["Wire-1", "Wire-2"]);
+
+    // Save & restore circuit preserves wire scopes with their wires, Time/Div, and Time Pos.
+    let saved = c.to_circ1();
+    assert!(saved.contains("<wirescope "));
+    let mut restored = Canvas::empty();
+    restored
+        .load_circ1(&saved, None)
+        .expect("reload with wire scopes");
+    assert_eq!(restored.wire_scopes().len(), 1);
+    assert_eq!(restored.wire_scopes()[0].id, scope_id);
+    assert_eq!(restored.wire_scopes()[0].wire_ids, vec!["Wire-1", "Wire-2"]);
+    assert!((restored.wire_scopes()[0].time_div - 5e-4).abs() < 1e-12);
+    assert!((restored.wire_scopes()[0].time_pos - 2.5e-4).abs() < 1e-12);
+    // Creating another scope after reload allocates the next number without colliding.
+    let (next_id, _) = restored.add_wire_to_new_scope("Wire-1");
+    assert_eq!(next_id.as_deref(), Some("WireScope-2"));
+
+    // Hovering the scope highlights both attached wires in distinct channel colors.
+    let hov_ch = c.set_hovered_wire_scope(Some(&scope_id));
+    assert!(hov_ch.wires);
+    let col0 = c.hovered_wire_scope_color("Wire-1");
+    let col1 = c.hovered_wire_scope_color("Wire-2");
+    assert!(col0.is_some());
+    assert!(col1.is_some());
+    assert_ne!(col0, col1);
+    let unhov_ch = c.set_hovered_wire_scope(None);
+    assert!(unhov_ch.wires);
+    assert!(c.hovered_wire_scope_color("Wire-1").is_none());
+
+    // Tick simulation and verify both channels sampled their voltages without
+    // polluting the schematic Oscope sampler map.
+    c.tick();
+    c.tick();
+    c.tick();
+    let buf = c.wire_scope_traces(&scope_id).expect("wire scope traces");
+    assert!(buf.channels[0].connected);
+    assert!(buf.channels[1].connected);
+    let ch0_last = buf.channels[0].samples.last().copied().unwrap_or(0.0);
+    let ch1_last = buf.channels[1].samples.last().copied().unwrap_or(-1.0);
+    assert!(
+        (ch0_last - 5.0).abs() < 0.05,
+        "ch0 expected ~5V, got {ch0_last}"
+    );
+    assert!(ch1_last.abs() < 0.05, "ch1 expected ~0V, got {ch1_last}");
+    assert!(c.scope_traces().n == 0);
+
+    // Auto Volt/Div scales to the visible 0V..5V window.
+    let (auto_vd, auto_vp) = c.overlay_scope_auto_volt_div(&scope_id, 120.0);
+    assert!(
+        auto_vd >= 1.0 && auto_vd <= 5.0,
+        "auto volt/div was {auto_vd}"
+    );
+    assert!((auto_vp - 2.5).abs() < 0.2, "auto volt_pos was {auto_vp}");
+
+    // Deleting Wire-1 prunes it from Scope 1 while keeping Wire-2.
+    c.select_only_wire(0);
+    c.delete_selected();
+    assert_eq!(c.wire_scopes().len(), 1);
+    assert_eq!(c.wire_scopes()[0].wire_ids, vec!["Wire-2"]);
+
+    // Toggling the last wire out removes the empty scope.
+    c.toggle_wire_in_scope("Wire-2", &scope_id);
+    assert!(c.wire_scopes().is_empty());
 }

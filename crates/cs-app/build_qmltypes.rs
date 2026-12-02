@@ -642,6 +642,22 @@ fn render_qmltypes(classes: &BTreeMap<String, QmlClass>) -> String {
          \x20       prototype: \"QQuickItem\"\n\
          \x20       exports: [\"cs_app/LogicScreen 1.0\"]\n\
          \x20       exportMetaObjectRevisions: [256]\n\
+         \x20   }\n\
+         \x20   Component {\n\
+         \x20       file: \"cpp/circuit_canvas_item.h\"\n\
+         \x20       name: \"OverlayScopeScreenItem\"\n\
+         \x20       accessSemantics: \"reference\"\n\
+         \x20       prototype: \"QQuickItem\"\n\
+         \x20       exports: [\"cs_app/OverlayScopeScreen 1.0\"]\n\
+         \x20       exportMetaObjectRevisions: [256]\n\
+         \x20       Property {\n\
+         \x20           name: \"slotId\"\n\
+         \x20           type: \"int\"\n\
+         \x20           read: \"slotId\"\n\
+         \x20           isReadonly: true\n\
+         \x20           isConstant: true\n\
+         \x20           isFinal: true\n\
+         \x20       }\n\
          \x20   }\n",
     );
 

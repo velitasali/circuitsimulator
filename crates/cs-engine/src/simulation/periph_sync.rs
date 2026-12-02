@@ -3,7 +3,7 @@
 use crate::debug::DebugSession;
 use crate::digital::EventTarget;
 use crate::elements::Kind;
-use crate::instruments::ScopeSampler;
+use crate::instruments::{SCOPE_DEFAULT_BUFFER_SIZE, ScopeSampler};
 use crate::mcu::McuSnap;
 use crate::qemu::QemuComp;
 
@@ -14,6 +14,11 @@ pub(crate) enum CachedInstrument {
     Oscope {
         comp_id: String,
         gnd_node: Option<usize>,
+        pins: [Option<usize>; 4],
+        buffer_size: usize,
+    },
+    WireScope {
+        scope_id: String,
         pins: [Option<usize>; 4],
         buffer_size: usize,
     },
@@ -183,17 +188,52 @@ impl Circuit {
     }
 
     pub fn scan_has_instruments(&self) -> bool {
-        self.components.iter().any(|c| {
-            matches!(
-                &c.kind,
-                Kind::Probe { .. }
-                    | Kind::Voltmeter { .. }
-                    | Kind::Ammeter { .. }
-                    | Kind::FreqMeter { .. }
-                    | Kind::Oscope { .. }
-                    | Kind::LAnalizer { .. }
-            )
-        })
+        !self.wire_scopes.is_empty()
+            || self.components.iter().any(|c| {
+                matches!(
+                    &c.kind,
+                    Kind::Probe { .. }
+                        | Kind::Voltmeter { .. }
+                        | Kind::Ammeter { .. }
+                        | Kind::FreqMeter { .. }
+                        | Kind::Oscope { .. }
+                        | Kind::LAnalizer { .. }
+                )
+            })
+    }
+
+    /// Update the set of passive wire-scope probes on this circuit. Works both
+    /// before `solve()` and live while the simulation is running without
+    /// rebuilding the MNA matrix.
+    pub fn set_wire_scopes(&mut self, specs: Vec<(String, Vec<String>)>) {
+        self.wire_scopes = specs;
+        self.instrument_caches
+            .retain(|c| !matches!(c, CachedInstrument::WireScope { .. }));
+        let mut active_ids = Vec::with_capacity(self.wire_scopes.len());
+        let cap = SCOPE_DEFAULT_BUFFER_SIZE;
+        for (scope_id, pin_ids) in &self.wire_scopes {
+            active_ids.push(scope_id.clone());
+            let mut pins = [None; 4];
+            for (i, pid) in pin_ids.iter().take(4).enumerate() {
+                pins[i] = self.pin_net.get(pid).copied();
+            }
+            self.instrument_caches.push(CachedInstrument::WireScope {
+                scope_id: scope_id.clone(),
+                pins,
+                buffer_size: cap,
+            });
+            self.instruments
+                .wire_scopes
+                .entry(scope_id.clone())
+                .or_insert_with(|| ScopeSampler::scope_with_capacity(cap));
+        }
+        self.instruments
+            .wire_scopes
+            .retain(|id, _| active_ids.iter().any(|a| a == id));
+        self.has_instruments_cached = self.scan_has_instruments();
+        if self.sim_started && !self.wire_scopes.is_empty() {
+            self.sample_instruments();
+        }
     }
 
     pub fn has_instruments(&self) -> bool {
@@ -490,6 +530,29 @@ impl Circuit {
                             .instruments
                             .scopes
                             .entry(comp_id.clone())
+                            .or_insert_with(|| ScopeSampler::scope_with_capacity(*buffer_size)),
+                    };
+                    s.push(t, &vals, &connected, -1, 0.0, true, self.scope_filter);
+                }
+                CachedInstrument::WireScope {
+                    scope_id,
+                    pins,
+                    buffer_size,
+                } => {
+                    let mut vals = [0.0; 4];
+                    let mut connected = [false; 4];
+                    for (i, p_opt) in pins.iter().enumerate() {
+                        if let Some(n) = p_opt {
+                            connected[i] = true;
+                            vals[i] = nodes.get(*n).map(|nd| nd.volt).unwrap_or(0.0);
+                        }
+                    }
+                    let s = match self.instruments.wire_scopes.get_mut(scope_id) {
+                        Some(s) => s,
+                        None => self
+                            .instruments
+                            .wire_scopes
+                            .entry(scope_id.clone())
                             .or_insert_with(|| ScopeSampler::scope_with_capacity(*buffer_size)),
                     };
                     s.push(t, &vals, &connected, -1, 0.0, true, self.scope_filter);

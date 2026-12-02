@@ -1102,6 +1102,7 @@ impl Circuit {
             la_threshold_r: crate::LA_THRESHOLD_DEFAULT,
             la_threshold_f: crate::LA_THRESHOLD_DEFAULT,
             la_trigger: -1,
+            wire_scopes: Vec::new(),
         })
     }
 

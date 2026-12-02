@@ -148,7 +148,11 @@ pub fn item_dirty_rect_at_zoom(it: &Item, zoom: f64) -> Rect {
 }
 
 pub fn wire_dirty_rect(w: &Wire) -> Rect {
-    w.bounds().adjust(-4.0, -4.0, 4.0, 4.0)
+    let mut r = w.bounds().adjust(-4.0, -4.0, 4.0, 4.0);
+    if let Some(mr) = w.meter_dirty_rect() {
+        r = r.united(mr);
+    }
+    r
 }
 
 impl Canvas {

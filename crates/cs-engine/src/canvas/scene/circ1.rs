@@ -402,7 +402,7 @@ impl Scene {
 
         for (idx, c) in parsed.connectors.into_iter().enumerate() {
             let points: Vec<Point> = c.points.iter().map(|(x, y)| Point::new(*x, *y)).collect();
-            let wire = Wire::from_saved(
+            let mut wire = Wire::from_saved(
                 if c.id.is_empty() {
                     format!("Connector-{}", idx + 1)
                 } else {
@@ -412,7 +412,16 @@ impl Scene {
                 c.end,
                 points,
             );
+            wire.show_meter = c.show_meter;
             s.add_saved_wire(wire);
+        }
+
+        for mut ws in parsed.wire_scopes {
+            ws.wire_ids
+                .retain(|wid| s.wires.iter().any(|w| w.id == *wid && w.closed()));
+            if !ws.wire_ids.is_empty() {
+                s.wire_scopes.push(ws);
+            }
         }
 
         Ok(s)
@@ -438,10 +447,11 @@ impl Scene {
                     start: w.start_pin.clone(),
                     end: end.clone(),
                     points: w.points.iter().map(|p| (p.x, p.y)).collect(),
+                    show_meter: w.show_meter,
                 });
             }
         }
 
-        circ1::write_circ1(&item_lines, &connectors, &self.settings)
+        circ1::write_circ1_with_scopes(&item_lines, &connectors, &self.wire_scopes, &self.settings)
     }
 }

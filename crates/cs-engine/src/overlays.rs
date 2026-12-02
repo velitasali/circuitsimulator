@@ -79,16 +79,18 @@ pub enum PanelId {
     Components,
     Files,
     Properties,
+    Scopes,
     Editor,
     SimLog,
     CompLog,
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 6] = [
+    pub const ALL: [PanelId; 7] = [
         PanelId::Components,
         PanelId::Files,
         PanelId::Properties,
+        PanelId::Scopes,
         PanelId::Editor,
         PanelId::SimLog,
         PanelId::CompLog,
@@ -99,6 +101,7 @@ impl PanelId {
             Self::Components => "components",
             Self::Files => "files",
             Self::Properties => "properties",
+            Self::Scopes => "scopes",
             Self::Editor => "editor",
             Self::SimLog => "simLog",
             Self::CompLog => "compLog",
@@ -110,6 +113,7 @@ impl PanelId {
             "components" => Some(Self::Components),
             "files" => Some(Self::Files),
             "properties" => Some(Self::Properties),
+            "scopes" => Some(Self::Scopes),
             "editor" | "editorPanel" => Some(Self::Editor),
             "simLog" => Some(Self::SimLog),
             "compLog" => Some(Self::CompLog),
@@ -120,7 +124,7 @@ impl PanelId {
     pub fn default_corner(self) -> Corner {
         match self {
             Self::Components | Self::Files => Corner::Tl,
-            Self::Properties => Corner::Bl,
+            Self::Properties | Self::Scopes => Corner::Bl,
             Self::Editor => Corner::Tr,
             Self::SimLog | Self::CompLog => Corner::Br,
         }
@@ -128,7 +132,7 @@ impl PanelId {
 
     pub fn default_pinned(self) -> bool {
         match self {
-            Self::Components | Self::Files | Self::Properties => false,
+            Self::Components | Self::Files | Self::Properties | Self::Scopes => false,
             Self::Editor | Self::SimLog | Self::CompLog => true,
         }
     }
@@ -136,7 +140,7 @@ impl PanelId {
     pub fn default_width(self) -> i32 {
         match self {
             Self::Components | Self::Files => DEFAULT_LEFT_WIDTH,
-            Self::Properties => 360,
+            Self::Properties | Self::Scopes => 360,
             Self::Editor => 380,
             Self::SimLog | Self::CompLog => 340,
         }
@@ -185,7 +189,7 @@ impl Default for OverlayLayoutConfig {
         }
         let mut order = BTreeMap::new();
         order.insert("tl".into(), vec!["components".into(), "files".into()]);
-        order.insert("bl".into(), vec!["properties".into()]);
+        order.insert("bl".into(), vec!["properties".into(), "scopes".into()]);
         order.insert("tr".into(), vec!["editor".into()]);
         order.insert("br".into(), vec!["simLog".into(), "compLog".into()]);
         let mut active_pinned = BTreeMap::new();
@@ -363,7 +367,7 @@ impl Overlays {
         clean.clamp();
 
         let mut corner_panels: [Vec<PanelId>; 4] = Default::default();
-        let mut placed: [bool; 6] = [false; 6];
+        let mut placed: [bool; PanelId::ALL.len()] = [false; PanelId::ALL.len()];
 
         // First place panels according to persisted per-corner order.
         for c in Corner::ALL {
@@ -1129,9 +1133,10 @@ fn panel_index(p: PanelId) -> usize {
         PanelId::Components => 0,
         PanelId::Files => 1,
         PanelId::Properties => 2,
-        PanelId::Editor => 3,
-        PanelId::SimLog => 4,
-        PanelId::CompLog => 5,
+        PanelId::Scopes => 3,
+        PanelId::Editor => 4,
+        PanelId::SimLog => 5,
+        PanelId::CompLog => 6,
     }
 }
 
@@ -1768,17 +1773,20 @@ mod tests {
         assert_eq!(o.corner_of(PanelId::Components), Corner::Tl);
         assert_eq!(o.corner_of(PanelId::Files), Corner::Tl);
         assert_eq!(o.corner_of(PanelId::Properties), Corner::Bl);
+        assert_eq!(o.corner_of(PanelId::Scopes), Corner::Bl);
         assert_eq!(o.corner_of(PanelId::Editor), Corner::Tr);
         assert_eq!(o.corner_of(PanelId::SimLog), Corner::Br);
         assert_eq!(o.corner_of(PanelId::CompLog), Corner::Br);
 
-        // Components and Files start in hover mode on TL; Properties starts in hover mode on BL.
+        // Components and Files start in hover mode on TL; Properties and Scopes start in hover mode on BL.
         assert!(!o.is_pinned(PanelId::Components));
         assert!(!o.is_pinned(PanelId::Files));
         assert!(!o.is_pinned(PanelId::Properties));
+        assert!(!o.is_pinned(PanelId::Scopes));
         assert!(!snap.panels[&PanelId::Components].visible);
         assert!(!snap.panels[&PanelId::Files].visible);
         assert!(!snap.panels[&PanelId::Properties].visible);
+        assert!(!snap.panels[&PanelId::Scopes].visible);
 
         // Editor (TR) and SimLog + CompLog (BR) start always visible, sharing the right column.
         assert!(o.is_pinned(PanelId::Editor));
@@ -1804,8 +1812,9 @@ mod tests {
         assert_eq!(bl.rect.x, OVERLAY_MARGIN);
         assert_eq!(bl.rect.y + bl.rect.h, 800 - OVERLAY_MARGIN);
         assert_eq!(bl.pinned_rect.h, 0);
-        assert_eq!(bl.hover_rect.h, strip_height(1));
+        assert_eq!(bl.hover_rect.h, strip_height(2));
         assert_eq!(snap.panels[&PanelId::Properties].button.w, BTN_SIZE);
+        assert_eq!(snap.panels[&PanelId::Scopes].button.w, BTN_SIZE);
 
         let right_x = 1200 - OVERLAY_MARGIN - DEFAULT_RIGHT_WIDTH - PANEL_GAP - STRIP_W;
         let tr = &snap.corners[Corner::Tr.index()];

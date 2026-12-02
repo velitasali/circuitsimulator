@@ -22,8 +22,10 @@ use cs_engine::backup;
 use cs_engine::canvas::{Canvas, Change, DirtySet, Palette};
 use cs_engine::editor::{self, FileWatcher, WatchEvent};
 use cs_engine::i18n;
+use cs_engine::instruments::{self, SCOPE_CHANNELS, SCOPE_TIME_DIV_DEFAULT, WireScope};
 use cs_engine::logging;
 use cs_engine::settings;
+use cs_engine::theme::ColorTheme;
 use cs_engine::units;
 use files::PendingReplace;
 use qtbridge::{QObjectHolder, QmlMethodInvoker, qobject};
@@ -128,6 +130,7 @@ pub struct CircuitCanvas {
     pub(crate) disk_prompt_reason: String,
     pub(crate) disk_prompt_visible: bool,
     pub(crate) selected_single_uid: String,
+    pub(crate) last_wire_scopes: Vec<WireScope>,
 }
 
 impl Default for CircuitCanvas {
@@ -232,6 +235,7 @@ impl Default for CircuitCanvas {
             disk_prompt_reason: String::new(),
             disk_prompt_visible: false,
             selected_single_uid: String::new(),
+            last_wire_scopes: Vec::new(),
         };
         s.apply_palette();
         s
@@ -510,9 +514,23 @@ impl CircuitCanvas {
         }
     }
 
+    fn sync_wire_scopes(&mut self) {
+        let current = self.inner.wire_scopes();
+        let structure_changed = current.len() != self.last_wire_scopes.len()
+            || current
+                .iter()
+                .zip(&self.last_wire_scopes)
+                .any(|(a, b)| a.id != b.id || a.name != b.name || a.wire_ids != b.wire_ids);
+        if structure_changed {
+            self.last_wire_scopes = current.to_vec();
+            self.wire_scopes_changed();
+        }
+    }
+
     fn apply(&mut self, mut c: Change) {
         self.flush_sim_logs();
         self.sync_selected_single_uid();
+        self.sync_wire_scopes();
         if c.zoom {
             self.zoom_changed();
         }
@@ -902,6 +920,21 @@ impl CircuitCanvas {
         "hasWireSelection",
         Read = has_wire_selection,
         Notify = wires_changed
+    );
+    qproperty!(
+        "selectedWireId",
+        Read = selected_wire_id,
+        Notify = wires_changed
+    );
+    qproperty!(
+        "selectedWireHasMeter",
+        Read = selected_wire_has_meter,
+        Notify = wires_changed
+    );
+    qproperty!(
+        "wireScopes",
+        Read = wire_scopes,
+        Notify = wire_scopes_changed
     );
     qproperty!("hitLabelUid", Read = hit_label_uid, Notify = items_changed);
     qproperty!(
@@ -1560,6 +1593,8 @@ impl CircuitCanvas {
     #[qsignal]
     fn plots_changed(&mut self);
     #[qsignal]
+    fn wire_scopes_changed(&mut self);
+    #[qsignal]
     fn circ_settings_changed(&mut self);
     #[qsignal]
     fn sim_log_changed(&mut self);
@@ -1972,6 +2007,49 @@ impl CircuitCanvas {
 
     fn has_wire_selection(&self) -> bool {
         self.inner.has_wire_selection()
+    }
+
+    fn selected_wire_id(&self) -> String {
+        self.inner.selected_wire_id().unwrap_or("").to_string()
+    }
+
+    fn selected_wire_has_meter(&self) -> bool {
+        self.inner.selected_wire_has_meter()
+    }
+
+    fn wire_scopes(&self) -> Value {
+        let colors = ColorTheme::scope_color_strs(true);
+        let arr: Vec<Value> = self
+            .inner
+            .wire_scopes()
+            .iter()
+            .map(|ws| {
+                let channels: Vec<Value> = ws
+                    .wire_ids
+                    .iter()
+                    .enumerate()
+                    .map(|(i, wid)| {
+                        let color = colors.get(i).copied().unwrap_or(colors[0]);
+                        json!({
+                            "index": i,
+                            "wireId": wid,
+                            "color": color,
+                        })
+                    })
+                    .collect();
+                json!({
+                    "id": ws.id,
+                    "name": ws.name,
+                    "wireIds": ws.wire_ids,
+                    "channels": channels,
+                    "count": ws.wire_ids.len(),
+                    "full": ws.wire_ids.len() >= SCOPE_CHANNELS,
+                    "timeDiv": ws.time_div,
+                    "timePos": ws.time_pos,
+                })
+            })
+            .collect();
+        Value::Array(arr)
     }
 
     fn hit_label_uid(&self) -> String {
@@ -3090,6 +3168,111 @@ impl CircuitCanvas {
     fn paint_scope_screen(&mut self, w: f64, h: f64, dpr: f64) {
         self.inner.set_scope_view(w, h);
         scope_screen::render(&self.inner, w, h, dpr);
+    }
+
+    #[qslot]
+    fn paint_overlay_scope(&mut self, slot_id: i32, scope_id: String, w: f64, h: f64, dpr: f64) {
+        self.inner.set_wire_scope_view_w(w);
+        scope_screen::render_overlay(&self.inner, slot_id, &scope_id, w, h, dpr);
+    }
+
+    #[qslot]
+    fn set_wire_scope_time_div(&mut self, scope_id: String, time_div: f64) {
+        let c = self.inner.set_wire_scope_time_div(&scope_id, time_div);
+        self.apply(c);
+    }
+
+    #[qslot]
+    fn wire_scope_time_div(&self, scope_id: String) -> f64 {
+        self.inner
+            .wire_scopes()
+            .iter()
+            .find(|ws| ws.id == scope_id)
+            .map(|ws| ws.time_div)
+            .unwrap_or(SCOPE_TIME_DIV_DEFAULT)
+    }
+
+    #[qslot]
+    fn set_wire_scope_time_pos(&mut self, scope_id: String, time_pos: f64) {
+        let c = self.inner.set_wire_scope_time_pos(&scope_id, time_pos);
+        self.apply(c);
+    }
+
+    #[qslot]
+    fn wire_scope_time_pos(&self, scope_id: String) -> f64 {
+        self.inner
+            .wire_scopes()
+            .iter()
+            .find(|ws| ws.id == scope_id)
+            .map(|ws| ws.time_pos)
+            .unwrap_or(0.0)
+    }
+
+    #[qslot]
+    fn zoom_wire_scope_at(
+        &mut self,
+        scope_id: String,
+        new_time_div: f64,
+        anchor_fraction: f64,
+    ) -> f64 {
+        let (pos, c) = self
+            .inner
+            .zoom_wire_scope_at(&scope_id, new_time_div, anchor_fraction);
+        self.apply(c);
+        pos
+    }
+
+    #[qslot]
+    fn overlay_scope_h_divs(&self, width: f64) -> f64 {
+        instruments::overlay_scope_h_divs(width)
+    }
+
+    #[qslot]
+    fn set_hovered_wire_scope(&mut self, scope_id: String) {
+        let target = if scope_id.is_empty() {
+            None
+        } else {
+            Some(scope_id.as_str())
+        };
+        let c = self.inner.set_hovered_wire_scope(target);
+        self.apply(c);
+    }
+
+    #[qslot]
+    fn overlay_scope_volt_div_text(&self, scope_id: String, h: f64) -> String {
+        let (vd, _) = self.inner.overlay_scope_auto_volt_div(&scope_id, h);
+        format!("{}/div", units::format_si_compact(vd, "V"))
+    }
+
+    #[qslot]
+    fn toggle_selected_wire_meter(&mut self) {
+        let c = self.inner.toggle_selected_wire_meter();
+        self.apply(c);
+    }
+
+    #[qslot]
+    fn add_selected_wire_to_new_scope(&mut self) -> String {
+        let Some(wid) = self.inner.selected_wire_id().map(str::to_string) else {
+            return String::new();
+        };
+        let (id, c) = self.inner.add_wire_to_new_scope(&wid);
+        self.apply(c);
+        id.unwrap_or_default()
+    }
+
+    #[qslot]
+    fn toggle_selected_wire_in_scope(&mut self, scope_id: String) {
+        let Some(wid) = self.inner.selected_wire_id().map(str::to_string) else {
+            return;
+        };
+        let c = self.inner.toggle_wire_in_scope(&wid, &scope_id);
+        self.apply(c);
+    }
+
+    #[qslot]
+    fn remove_wire_scope(&mut self, scope_id: String) {
+        let c = self.inner.remove_wire_scope(&scope_id);
+        self.apply(c);
     }
 
     #[qslot]

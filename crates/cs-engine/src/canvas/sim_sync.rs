@@ -41,6 +41,7 @@ impl Canvas {
         circuit.la_threshold_r = self.la_threshold_r;
         circuit.la_threshold_f = self.la_threshold_f;
         circuit.la_trigger = self.la_trigger;
+        circuit.set_wire_scopes(self.wire_scope_specs());
         crate::logging::log_sim(format!(
             "Simulation started: {} components, {} wires",
             self.scene.items().len(),
@@ -174,11 +175,13 @@ impl Canvas {
         self.scope_traces = crate::instruments::empty_scope_traces();
         self.la_traces = crate::instruments::empty_la_traces();
         self.plot_item_traces.clear();
+        self.wire_scope_traces.clear();
         self.sim_error = None;
         self.sim_warning = None;
         self.sim_warning_ticks = 0;
         self.anim_tick = 0;
         self.wire_chevron_step.clear();
+        self.wire_meter_texts.clear();
         self.overload_states.clear();
         self.overload_escalated = false;
         self.analog_visual.clear();
@@ -386,6 +389,7 @@ impl Canvas {
         circuit.la_threshold_r = self.la_threshold_r;
         circuit.la_threshold_f = self.la_threshold_f;
         circuit.la_trigger = self.la_trigger;
+        circuit.set_wire_scopes(self.wire_scope_specs());
         if circuit.has_audio_out() {
             if let Some(sink) = &self.audio_sink {
                 if let Ok(mut s) = sink.lock() {
@@ -527,6 +531,18 @@ impl Canvas {
                 self.wire_currents = new_currents;
                 self.pin_directions = new_directions;
                 self.pin_pullups = new_pullups;
+                let mut new_meter_texts = std::collections::HashMap::new();
+                for w in self.scene.wires() {
+                    if let Some(txt) = self.wire_meter_text(w) {
+                        if self.wire_meter_texts.get(&w.id) != Some(&txt) {
+                            self.dirty.mark_wire(&w.id);
+                        }
+                        new_meter_texts.insert(w.id.clone(), txt);
+                    } else if self.wire_meter_texts.contains_key(&w.id) {
+                        self.dirty.mark_wire(&w.id);
+                    }
+                }
+                self.wire_meter_texts = new_meter_texts;
                 let error_changed = self.sim_error.is_some();
                 self.sim_error = None;
                 let mut c = Change {
@@ -1387,6 +1403,11 @@ impl Canvas {
                 }
                 self.plot_item_traces
                     .retain(|id, _| active_plot_ids.iter().any(|a| a == id));
+
+                // Extract traces for each virtual wire scope shown in the overlay.
+                if self.extract_wire_scope_traces() {
+                    plots_changed = true;
+                }
             }
         }
         let changed_ids: Vec<String> = self
@@ -2027,6 +2048,58 @@ impl Canvas {
 
     pub fn la_threshold_f(&self) -> f64 {
         self.la_threshold_f
+    }
+
+    pub(crate) fn extract_wire_scope_traces(&mut self) -> bool {
+        let Some(circuit) = self.running.as_ref() else {
+            let had = !self.wire_scope_traces.is_empty();
+            self.wire_scope_traces.clear();
+            return had;
+        };
+        let h_divs = instruments::overlay_scope_h_divs(self.wire_scope_view_w);
+        let n = instruments::display_columns(h_divs);
+        let mut changed = false;
+        let mut active_ws_ids = Vec::with_capacity(self.scene.wire_scopes.len());
+        for ws in &self.scene.wire_scopes {
+            active_ws_ids.push(ws.id.clone());
+            let next_buf = circuit
+                .instruments
+                .wire_scopes
+                .get(&ws.id)
+                .map(|sampler| {
+                    sampler.traces_with_count_edge(
+                        ws.time_div,
+                        ws.time_pos,
+                        -1,
+                        0.0,
+                        true,
+                        &instruments::SCOPE_COLORS,
+                        None,
+                        n,
+                        h_divs,
+                    )
+                })
+                .unwrap_or_else(instruments::empty_scope_traces);
+            if self.wire_scope_traces.get(&ws.id) != Some(&next_buf) {
+                self.wire_scope_traces.insert(ws.id.clone(), next_buf);
+                changed = true;
+            }
+        }
+        let prev_ws_len = self.wire_scope_traces.len();
+        self.wire_scope_traces
+            .retain(|id, _| active_ws_ids.iter().any(|a| a == id));
+        if self.wire_scope_traces.len() != prev_ws_len {
+            changed = true;
+        }
+        changed
+    }
+
+    pub(crate) fn refresh_wire_scope_traces(&mut self) -> Change {
+        let plots = self.extract_wire_scope_traces();
+        Change {
+            plots,
+            ..Change::default()
+        }
     }
 }
 

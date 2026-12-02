@@ -1034,6 +1034,7 @@ pub fn parse_to_circ1(src: &str) -> Result<ParsedCirc1> {
             start: canonicalize_legacy_pin_id_with_context(&s, Some(&item_info)),
             end: canonicalize_legacy_pin_id_with_context(&e, Some(&item_info)),
             points,
+            show_meter: false,
         })
         .collect();
 
@@ -1046,6 +1047,7 @@ pub fn parse_to_circ1(src: &str) -> Result<ParsedCirc1> {
         circ,
         items,
         connectors,
+        wire_scopes: Vec::new(),
         skipped,
     })
 }

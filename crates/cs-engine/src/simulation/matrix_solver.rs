@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 
 use crate::elements::Kind;
 use crate::elements::pins::split_comp_pin_suffix;
-use crate::instruments::ScopeSampler;
+use crate::instruments::{SCOPE_DEFAULT_BUFFER_SIZE, ScopeSampler};
 use crate::matrix::CircMatrix;
 use crate::net::{ENode, UnionFind};
 use crate::{Error, Result};
@@ -770,6 +770,22 @@ impl Circuit {
                 }
                 _ => {}
             }
+        }
+        for (scope_id, pin_ids) in &self.wire_scopes {
+            let mut pins = [None; 4];
+            for (i, pid) in pin_ids.iter().take(4).enumerate() {
+                pins[i] = self.pin_net.get(pid).copied();
+            }
+            let cap = SCOPE_DEFAULT_BUFFER_SIZE;
+            instrument_caches.push(CachedInstrument::WireScope {
+                scope_id: scope_id.clone(),
+                pins,
+                buffer_size: cap,
+            });
+            self.instruments
+                .wire_scopes
+                .entry(scope_id.clone())
+                .or_insert_with(|| ScopeSampler::scope_with_capacity(cap));
         }
         self.instrument_caches = instrument_caches;
         self.time_sources_cached = time_sources_cached;

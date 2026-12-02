@@ -1257,6 +1257,18 @@ impl CircuitPanel {
     }
 
     #[qslot]
+    fn show_scopes(&mut self) {
+        self.open_panel("scopes".into());
+    }
+
+    #[qslot]
+    fn hide_scopes(&mut self) {
+        if self.overlays.hide_if_floating(PanelId::Scopes) {
+            self.overlay_layout_changed();
+        }
+    }
+
+    #[qslot]
     fn reset_overlay_pos(&mut self, id: String) {
         if self.overlays.reset_pos(&id) {
             self.overlay_layout_changed();

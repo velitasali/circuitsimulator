@@ -1,10 +1,12 @@
 #include "circuit_canvas_item.h"
 
+#include <QHash>
 #include <QImage>
 #include <QMetaObject>
 #include <QPointer>
 #include <QtQml>
 #include <cmath>
+#include <mutex>
 
 #ifndef Q_OS_MACOS
 #include "vello_share.h"
@@ -16,6 +18,7 @@ extern "C" {
 void cs_vello_preview_release(void);
 void cs_scope_screen_closed();
 void cs_logic_screen_closed();
+void cs_overlay_scope_screen_closed(int slot);
 void cs_image_frame_clear(int slot);
 int cs_image_frame_copy(int slot, uint8_t *dst, size_t dst_len, uint32_t dst_stride,
                         uint32_t *out_w, uint32_t *out_h, uint32_t *out_stride, uint64_t *out_gen,
@@ -36,6 +39,9 @@ namespace {
 
 constexpr int kSlotCount = 3;
 QQuickItem *s_active[kSlotCount] = {};
+std::mutex s_dynamic_mutex;
+QHash<int, QPointer<QQuickItem>> s_dynamic;
+int s_next_dynamic_slot = kSlotCount;
 
 QSGSimpleTextureNode *texture_node(QSGSimpleTextureNode *node) {
     if (node) {
@@ -122,10 +128,13 @@ void (*close_hook(int slot))() {
 } // namespace
 
 extern "C" void cs_image_frame_request_update(int slot) {
-    if (slot < 0 || slot >= kSlotCount) {
-        return;
+    QPointer<QQuickItem> item;
+    if (slot >= 0 && slot < kSlotCount) {
+        item = s_active[slot];
+    } else if (slot >= kSlotCount) {
+        std::lock_guard<std::mutex> lock(s_dynamic_mutex);
+        item = s_dynamic.value(slot);
     }
-    QPointer<QQuickItem> item = s_active[slot];
     if (!item) {
         return;
     }
@@ -284,6 +293,32 @@ QSGNode *ScreenItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) {
     return upload_image_frame(m_slot, oldNode, window(), width(), height(), &m_last_generation);
 }
 
+OverlayScopeScreenItem::OverlayScopeScreenItem(QQuickItem *parent)
+    : QQuickItem(parent)
+{
+    setFlag(ItemHasContents, true);
+    std::lock_guard<std::mutex> lock(s_dynamic_mutex);
+    m_slot = s_next_dynamic_slot++;
+    s_dynamic.insert(m_slot, this);
+}
+
+OverlayScopeScreenItem::~OverlayScopeScreenItem() {
+    if (m_slot >= kSlotCount) {
+        {
+            std::lock_guard<std::mutex> lock(s_dynamic_mutex);
+            if (s_dynamic.value(m_slot) == this) {
+                s_dynamic.remove(m_slot);
+            }
+        }
+        cs_overlay_scope_screen_closed(m_slot);
+        cs_image_frame_clear(m_slot);
+    }
+}
+
+QSGNode *OverlayScopeScreenItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) {
+    return upload_image_frame(m_slot, oldNode, window(), width(), height(), &m_last_generation);
+}
+
 extern "C" void cs_set_native_text_rendering() {
 #if defined(Q_OS_MACOS) || defined(Q_OS_LINUX) || defined(Q_OS_WIN)
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
@@ -296,6 +331,7 @@ extern "C" void cs_register_canvas_item() {
     qmlRegisterType<CircuitCanvasItem>("cs_app", 1, 0, "CircuitCanvasItem");
     qmlRegisterType<ScopeScreenItem>("cs_app", 1, 0, "ScopeScreen");
     qmlRegisterType<LogicScreenItem>("cs_app", 1, 0, "LogicScreen");
+    qmlRegisterType<OverlayScopeScreenItem>("cs_app", 1, 0, "OverlayScopeScreen");
 }
 
 extern "C" const char *cs_qt_version() {

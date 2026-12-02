@@ -237,6 +237,16 @@ fn record_scene(
                 paint::paint_wire_chevrons(&mut draw, &ctx, wire);
             }
         }
+        for wire in circuit.wires() {
+            if wire.show_meter
+                && wire.points.len() >= 2
+                && wire
+                    .meter_dirty_rect()
+                    .is_some_and(|mr| cull.intersects(&mr))
+            {
+                paint::paint_wire_meter(&mut draw, &ctx, wire);
+            }
+        }
         paint::paint_linking_overlay(&mut draw, &ctx, circuit);
         paint::paint_label_detent_overlay(&mut draw, &ctx, circuit);
         paint::paint_resize_handles_overlay(&mut draw, &ctx, circuit);

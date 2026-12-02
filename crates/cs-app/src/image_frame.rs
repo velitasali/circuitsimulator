@@ -4,7 +4,8 @@
 //! only the read-back used when that share is not open. Slot `Scope` is the
 //! oscilloscope window. Slot `Logic` is the logic-analyzer window.
 
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 use cs_engine::canvas::ImageBuf;
 
@@ -17,6 +18,7 @@ pub enum Slot {
 }
 
 const SLOTS: usize = 3;
+pub const DYNAMIC_SLOT_BASE: i32 = 3;
 
 /// Logical size of the item the image was painted for. `dpr` is 0 when Qt
 /// should use the window's device pixel ratio at upload time.
@@ -73,12 +75,37 @@ impl SlotFrame {
 static FRAMES: Mutex<[SlotFrame; SLOTS]> =
     Mutex::new([SlotFrame::empty(), SlotFrame::empty(), SlotFrame::empty()]);
 
+static DYNAMIC_FRAMES: LazyLock<Mutex<HashMap<i32, SlotFrame>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 fn lock() -> std::sync::MutexGuard<'static, [SlotFrame; SLOTS]> {
     FRAMES.lock().unwrap_or_else(|err| err.into_inner())
 }
 
+fn lock_dynamic() -> std::sync::MutexGuard<'static, HashMap<i32, SlotFrame>> {
+    DYNAMIC_FRAMES.lock().unwrap_or_else(|err| err.into_inner())
+}
+
 fn index(slot: Slot) -> usize {
     slot as usize
+}
+
+fn store_frame(
+    frame: &mut SlotFrame,
+    width: u32,
+    height: u32,
+    stride: u32,
+    pixels: Vec<u8>,
+    view: View,
+) {
+    frame.logical_w = view.logical_w;
+    frame.logical_h = view.logical_h;
+    frame.dpr = view.dpr;
+    frame.width = width;
+    frame.height = height;
+    frame.stride = stride;
+    frame.pixels = pixels;
+    frame.generation = frame.generation.wrapping_add(1);
 }
 
 /// Store `image` and ask the item for this slot to upload it.
@@ -93,17 +120,38 @@ pub fn publish(slot: Slot, image: ImageBuf, view: View) {
     let pixels = image.into_pixels();
     {
         let mut frames = lock();
-        let frame = &mut frames[index(slot)];
-        frame.logical_w = view.logical_w;
-        frame.logical_h = view.logical_h;
-        frame.dpr = view.dpr;
-        frame.width = width;
-        frame.height = height;
-        frame.stride = stride;
-        frame.pixels = pixels;
-        frame.generation = frame.generation.wrapping_add(1);
+        store_frame(
+            &mut frames[index(slot)],
+            width,
+            height,
+            stride,
+            pixels,
+            view,
+        );
     }
-    notify(slot);
+    notify_raw(slot as i32);
+}
+
+/// Store `image` in a dynamically allocated slot (`slot_id >= DYNAMIC_SLOT_BASE`)
+/// and notify its QML item to upload the texture.
+pub fn publish_dynamic(slot_id: i32, image: ImageBuf, view: View) {
+    if slot_id < DYNAMIC_SLOT_BASE {
+        return;
+    }
+    let width = image.width();
+    let height = image.height();
+    let stride = width.saturating_mul(4);
+    let expected = (stride as usize).saturating_mul(height as usize);
+    if width == 0 || height == 0 || image.pixels().len() != expected {
+        return;
+    }
+    let pixels = image.into_pixels();
+    {
+        let mut map = lock_dynamic();
+        let frame = map.entry(slot_id).or_insert_with(SlotFrame::empty);
+        store_frame(frame, width, height, stride, pixels, view);
+    }
+    notify_raw(slot_id);
 }
 
 fn clear(slot: Slot) {
@@ -114,12 +162,17 @@ fn clear(slot: Slot) {
     frame.generation = generation;
 }
 
-fn notify(slot: Slot) {
+fn clear_dynamic(slot_id: i32) {
+    let mut map = lock_dynamic();
+    map.remove(&slot_id);
+}
+
+fn notify_raw(slot: i32) {
     unsafe extern "C" {
         fn cs_image_frame_request_update(slot: i32);
     }
     unsafe {
-        cs_image_frame_request_update(slot as i32);
+        cs_image_frame_request_update(slot);
     }
 }
 
@@ -127,15 +180,13 @@ fn notify(slot: Slot) {
 pub extern "C" fn cs_image_frame_clear(slot: i32) {
     if let Some(slot) = slot_from_i32(slot) {
         clear(slot);
+    } else if slot >= DYNAMIC_SLOT_BASE {
+        clear_dynamic(slot);
     }
 }
 
-/// Copy the latest frame into `dst`. A null `dst` writes the size and returns the byte count.
-/// `dst_stride` is the destination row pitch. `0` means the packed source stride.
-/// Returns 0 when no frame exists, the slot is unknown, or `dst` is too small.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cs_image_frame_copy(
-    slot: i32,
+unsafe fn copy_from_frame(
+    frame: &SlotFrame,
     dst: *mut u8,
     dst_len: usize,
     dst_stride: u32,
@@ -145,11 +196,6 @@ pub unsafe extern "C" fn cs_image_frame_copy(
     out_gen: *mut u64,
     out_dpr: *mut f64,
 ) -> i32 {
-    let Some(slot) = slot_from_i32(slot) else {
-        return 0;
-    };
-    let frames = lock();
-    let frame = &frames[index(slot)];
     if frame.width == 0 || frame.pixels.is_empty() {
         return 0;
     }
@@ -204,6 +250,51 @@ pub unsafe extern "C" fn cs_image_frame_copy(
         }
     }
     1
+}
+
+/// Copy the latest frame into `dst`. A null `dst` writes the size and returns the byte count.
+/// `dst_stride` is the destination row pitch. `0` means the packed source stride.
+/// Returns 0 when no frame exists, the slot is unknown, or `dst` is too small.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cs_image_frame_copy(
+    slot: i32,
+    dst: *mut u8,
+    dst_len: usize,
+    dst_stride: u32,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_stride: *mut u32,
+    out_gen: *mut u64,
+    out_dpr: *mut f64,
+) -> i32 {
+    if let Some(slot) = slot_from_i32(slot) {
+        let frames = lock();
+        return unsafe {
+            copy_from_frame(
+                &frames[index(slot)],
+                dst,
+                dst_len,
+                dst_stride,
+                out_w,
+                out_h,
+                out_stride,
+                out_gen,
+                out_dpr,
+            )
+        };
+    }
+    if slot >= DYNAMIC_SLOT_BASE {
+        let map = lock_dynamic();
+        let Some(frame) = map.get(&slot) else {
+            return 0;
+        };
+        return unsafe {
+            copy_from_frame(
+                frame, dst, dst_len, dst_stride, out_w, out_h, out_stride, out_gen, out_dpr,
+            )
+        };
+    }
+    0
 }
 
 fn slot_from_i32(slot: i32) -> Option<Slot> {

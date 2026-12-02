@@ -150,6 +150,7 @@ pub const ACTIONS: &[ActionDef] = &[
     act("view.focusEditor", "Focus Text Editor", "Ctrl+E", UiIcon::Code),
     act("view.focusSimLog", "Focus Simulator Messages", "Ctrl+Shift+M", UiIcon::Terminal),
     act("view.focusCompLog", "Focus Compiler Messages", "Ctrl+Shift+U", UiIcon::Build),
+    act("view.focusScopes", "Toggle Oscilloscopes", "Ctrl+Shift+G", UiIcon::Monitoring),
     act("view.sidePanel", "Toggle Side Panel", "Ctrl+B", UiIcon::DockToLeft),
     act("view.editorPanel", "Toggle Editor Panel", "", UiIcon::Code),
     act("view.toggleActivePanel", "Toggle Active Panel", "Ctrl+J", UiIcon::DockToLeft),

@@ -30,6 +30,9 @@ pub(crate) mod wire_tool;
 pub use crate::CircSettings;
 use crate::components::{ResizeAnchor, ResizeCorner};
 use crate::elements::Kind;
+use crate::instruments::{self, SCOPE_CHANNELS, SCOPE_TIME_DIV_DEFAULT, WireScope};
+use crate::theme::ColorTheme;
+use crate::units;
 pub use dirty::DirtySet;
 pub use draw::{Align, Color, Draw, PaintCtx, Palette, TextStyle};
 pub use events::{
@@ -233,6 +236,13 @@ pub struct Canvas {
     pub(crate) curr_speed: f64,
     /// C++ `Connector::m_step` per wire, wrapped to `[0, 8)`.
     pub(crate) wire_chevron_step: std::collections::HashMap<String, f64>,
+    /// Last rendered wire meter text per wire ID so steady values do not dirty wires.
+    pub(crate) wire_meter_texts: std::collections::HashMap<String, String>,
+    /// Virtual oscilloscope runtime state for the bottom-left overlay (specs live on `Scene`).
+    pub(crate) next_wire_scope_num: usize,
+    pub(crate) wire_scope_traces: std::collections::HashMap<String, crate::plot::PlotBuffer>,
+    pub(crate) wire_scope_view_w: f64,
+    pub(crate) hovered_wire_scope_id: Option<String>,
     pub(crate) active_device_id: Option<String>,
 }
 
@@ -334,6 +344,11 @@ impl Canvas {
             analog_visual: std::collections::HashMap::new(),
             curr_speed: 1.0,
             wire_chevron_step: std::collections::HashMap::new(),
+            wire_meter_texts: std::collections::HashMap::new(),
+            next_wire_scope_num: 1,
+            wire_scope_traces: std::collections::HashMap::new(),
+            wire_scope_view_w: 320.0,
+            hovered_wire_scope_id: None,
             active_device_id: None,
         }
     }
@@ -738,6 +753,411 @@ impl Canvas {
 
     pub fn wire_current(&self, id: &str) -> f64 {
         self.wire_currents.get(id).copied().unwrap_or(0.0)
+    }
+
+    /// Formatted `(voltage, current)` readout strings for a wire-attached meter.
+    pub fn wire_meter_values(&self, w: &Wire) -> Option<(String, String)> {
+        if !w.show_meter || w.drawing() || w.is_bus {
+            return None;
+        }
+        if !self.sim_running {
+            return Some(("-- V".to_string(), "-- A".to_string()));
+        }
+        let v = self.pin_volts.get(&w.start_pin).copied().unwrap_or(0.0);
+        let i = self.wire_currents.get(&w.id).copied().unwrap_or(0.0);
+        Some((units::format_si(v, "V"), units::format_si(i, "A")))
+    }
+
+    /// Combined newline-separated readout string used for change detection.
+    pub fn wire_meter_text(&self, w: &Wire) -> Option<String> {
+        let (v, i) = self.wire_meter_values(w)?;
+        Some(format!("{v}\n{i}"))
+    }
+
+    pub fn selected_wire_id(&self) -> Option<&str> {
+        self.scene
+            .wires()
+            .iter()
+            .find(|w| w.selected && w.closed() && !w.is_bus)
+            .map(|w| w.id.as_str())
+    }
+
+    pub fn selected_wire_has_meter(&self) -> bool {
+        self.scene
+            .wires()
+            .iter()
+            .find(|w| w.selected && w.closed() && !w.is_bus)
+            .is_some_and(|w| w.show_meter)
+    }
+
+    pub fn toggle_wire_meter(&mut self, wire_id: &str) -> Change {
+        let Some(idx) = self
+            .scene
+            .wires()
+            .iter()
+            .position(|w| w.id == wire_id && w.closed() && !w.is_bus)
+        else {
+            return Change::default();
+        };
+        let old_rect = dirty::wire_dirty_rect(&self.scene.wires()[idx]);
+        self.push_undo();
+        let next = !self.scene.wires()[idx].show_meter;
+        self.scene.wires_mut()[idx].show_meter = next;
+        let new_rect = dirty::wire_dirty_rect(&self.scene.wires()[idx]);
+        if next {
+            if let Some(txt) = self.wire_meter_text(&self.scene.wires()[idx]) {
+                self.wire_meter_texts.insert(wire_id.to_string(), txt);
+            }
+        } else {
+            self.wire_meter_texts.remove(wire_id);
+        }
+        self.dirty.mark_rect(old_rect);
+        self.dirty.mark_rect(new_rect);
+        self.dirty.mark_wire(wire_id);
+        Change {
+            wires: true,
+            history: true,
+            ..Change::default()
+        }
+    }
+
+    pub fn toggle_selected_wire_meter(&mut self) -> Change {
+        let Some(id) = self.selected_wire_id().map(str::to_string) else {
+            return Change::default();
+        };
+        self.toggle_wire_meter(&id)
+    }
+
+    pub fn wire_scopes(&self) -> &[WireScope] {
+        &self.scene.wire_scopes
+    }
+
+    pub fn wire_scope_traces(&self, scope_id: &str) -> Option<&crate::plot::PlotBuffer> {
+        self.wire_scope_traces.get(scope_id)
+    }
+
+    pub(crate) fn wire_scope_specs(&self) -> Vec<(String, Vec<String>)> {
+        self.scene
+            .wire_scopes
+            .iter()
+            .map(|ws| {
+                let pins = ws
+                    .wire_ids
+                    .iter()
+                    .filter_map(|wid| {
+                        self.scene
+                            .wires()
+                            .iter()
+                            .find(|w| w.id == *wid && w.closed())
+                            .map(|w| w.start_pin.clone())
+                    })
+                    .collect();
+                (ws.id.clone(), pins)
+            })
+            .collect()
+    }
+
+    pub(crate) fn sync_running_wire_scopes(&mut self) {
+        let specs = self.wire_scope_specs();
+        if let Some(circuit) = self.running.as_mut() {
+            circuit.set_wire_scopes(specs);
+        }
+    }
+
+    pub(crate) fn sync_next_wire_scope_num(&mut self) {
+        let max_num = self
+            .scene
+            .wire_scopes
+            .iter()
+            .filter_map(|ws| {
+                ws.id
+                    .rsplit_once('-')
+                    .and_then(|(_, n)| n.parse::<usize>().ok())
+            })
+            .max()
+            .unwrap_or(0);
+        self.next_wire_scope_num = max_num + 1;
+    }
+
+    /// Create a new virtual oscilloscope display for `wire_id` and return its ID.
+    pub fn add_wire_to_new_scope(&mut self, wire_id: &str) -> (Option<String>, Change) {
+        let valid = self
+            .scene
+            .wires()
+            .iter()
+            .any(|w| w.id == wire_id && w.closed() && !w.is_bus);
+        if !valid {
+            return (None, Change::default());
+        }
+        self.push_undo();
+        let num = self.next_wire_scope_num.max(1);
+        self.next_wire_scope_num = num + 1;
+        let id = format!("WireScope-{num}");
+        let name = format!("Scope {num}");
+        self.scene.wire_scopes.push(WireScope {
+            id: id.clone(),
+            name,
+            wire_ids: vec![wire_id.to_string()],
+            time_div: SCOPE_TIME_DIV_DEFAULT,
+            time_pos: 0.0,
+        });
+        self.sync_running_wire_scopes();
+        let mut c = self.publish_instrument_views();
+        c.plots = true;
+        c.history = true;
+        (Some(id), c)
+    }
+
+    /// Toggle `wire_id` in an existing virtual scope `scope_id`. Adds the wire
+    /// if absent and under channel capacity (4), or removes it if already present
+    /// (dropping the scope if it becomes empty).
+    pub fn toggle_wire_in_scope(&mut self, wire_id: &str, scope_id: &str) -> Change {
+        let valid = self
+            .scene
+            .wires()
+            .iter()
+            .any(|w| w.id == wire_id && w.closed() && !w.is_bus);
+        if !valid {
+            return Change::default();
+        }
+        let Some(pos) = self
+            .scene
+            .wire_scopes
+            .iter()
+            .position(|ws| ws.id == scope_id)
+        else {
+            return Change::default();
+        };
+        let existing_idx = self.scene.wire_scopes[pos]
+            .wire_ids
+            .iter()
+            .position(|id| id == wire_id);
+        if existing_idx.is_none() && self.scene.wire_scopes[pos].wire_ids.len() >= SCOPE_CHANNELS {
+            return Change::default();
+        }
+        self.push_undo();
+        if let Some(ch_idx) = existing_idx {
+            self.scene.wire_scopes[pos].wire_ids.remove(ch_idx);
+            if self.scene.wire_scopes[pos].wire_ids.is_empty() {
+                let removed = self.scene.wire_scopes.remove(pos);
+                self.wire_scope_traces.remove(&removed.id);
+                if self.hovered_wire_scope_id.as_deref() == Some(removed.id.as_str()) {
+                    self.hovered_wire_scope_id = None;
+                }
+            }
+        } else {
+            self.scene.wire_scopes[pos]
+                .wire_ids
+                .push(wire_id.to_string());
+        }
+        self.sync_running_wire_scopes();
+        let mut c = self.publish_instrument_views();
+        c.plots = true;
+        c.history = true;
+        c
+    }
+
+    pub fn remove_wire_scope(&mut self, scope_id: &str) -> Change {
+        let mut c = Change::default();
+        if !self.scene.wire_scopes.iter().any(|ws| ws.id == scope_id) {
+            return c;
+        }
+        if self.hovered_wire_scope_id.as_deref() == Some(scope_id) {
+            c.merge(self.set_hovered_wire_scope(None));
+        }
+        self.push_undo();
+        self.scene.wire_scopes.retain(|ws| ws.id != scope_id);
+        self.wire_scope_traces.remove(scope_id);
+        self.sync_running_wire_scopes();
+        c.plots = true;
+        c.history = true;
+        c
+    }
+
+    pub fn set_wire_scope_time_div(&mut self, scope_id: &str, time_div: f64) -> Change {
+        if !time_div.is_finite() {
+            return Change::default();
+        }
+        let clamped = time_div.clamp(1e-9, 100.0);
+        let Some(ws) = self
+            .scene
+            .wire_scopes
+            .iter_mut()
+            .find(|ws| ws.id == scope_id)
+        else {
+            return Change::default();
+        };
+        if (ws.time_div - clamped).abs() <= clamped * 1e-9 {
+            return Change::default();
+        }
+        ws.time_div = clamped;
+        let mut c = self.refresh_wire_scope_traces();
+        c.plots = true;
+        c.history = true;
+        c
+    }
+
+    pub fn set_wire_scope_time_pos(&mut self, scope_id: &str, time_pos: f64) -> Change {
+        if !time_pos.is_finite() {
+            return Change::default();
+        }
+        let clamped = time_pos.clamp(-1e6, 1e6);
+        let Some(ws) = self
+            .scene
+            .wire_scopes
+            .iter_mut()
+            .find(|ws| ws.id == scope_id)
+        else {
+            return Change::default();
+        };
+        if (ws.time_pos - clamped).abs() <= 1e-12 {
+            return Change::default();
+        }
+        ws.time_pos = clamped;
+        let mut c = self.refresh_wire_scope_traces();
+        c.plots = true;
+        c.history = true;
+        c
+    }
+
+    pub fn zoom_wire_scope_at(
+        &mut self,
+        scope_id: &str,
+        new_time_div: f64,
+        anchor_fraction: f64,
+    ) -> (f64, Change) {
+        if !new_time_div.is_finite() {
+            return (0.0, Change::default());
+        }
+        let clamped = new_time_div.clamp(1e-9, 100.0);
+        let h_divs = instruments::overlay_scope_h_divs(self.wire_scope_view_w);
+        let Some(ws) = self
+            .scene
+            .wire_scopes
+            .iter_mut()
+            .find(|ws| ws.id == scope_id)
+        else {
+            return (0.0, Change::default());
+        };
+        let old_td = ws.time_div;
+        let new_pos = instruments::zoomed_time_pos_untriggered(
+            old_td,
+            clamped,
+            ws.time_pos,
+            anchor_fraction,
+            h_divs,
+        )
+        .clamp(-1e6, 1e6);
+        ws.time_div = clamped;
+        ws.time_pos = new_pos;
+        let mut c = self.refresh_wire_scope_traces();
+        c.plots = true;
+        c.history = true;
+        (new_pos, c)
+    }
+
+    pub fn set_wire_scope_view_w(&mut self, w: f64) {
+        if w.is_finite() && w >= 2.0 && (self.wire_scope_view_w - w).abs() > 1.0 {
+            self.wire_scope_view_w = w;
+            let _ = self.refresh_wire_scope_traces();
+        }
+    }
+
+    /// Auto-fitted `(volt_div, volt_pos)` computed from the currently visible
+    /// trace window of `scope_id`.
+    pub fn overlay_scope_auto_volt_div(&self, scope_id: &str, view_h: f64) -> (f64, f64) {
+        let v_divs = instruments::overlay_scope_v_divs(view_h);
+        let Some(traces) = self.wire_scope_traces.get(scope_id) else {
+            return (1.0, 0.0);
+        };
+        let (vd, vp) = instruments::fit_scope_buffer(traces, v_divs);
+        (vd[0], vp[0])
+    }
+
+    pub fn set_hovered_wire_scope(&mut self, scope_id: Option<&str>) -> Change {
+        let next = scope_id.filter(|s| !s.is_empty()).map(str::to_string);
+        if self.hovered_wire_scope_id == next {
+            return Change::default();
+        }
+        let mut affected: Vec<String> = Vec::new();
+        if let Some(prev_id) = &self.hovered_wire_scope_id {
+            if let Some(ws) = self.scene.wire_scopes.iter().find(|ws| ws.id == *prev_id) {
+                affected.extend(ws.wire_ids.iter().cloned());
+            }
+        }
+        self.hovered_wire_scope_id = next;
+        if let Some(cur_id) = &self.hovered_wire_scope_id {
+            if let Some(ws) = self.scene.wire_scopes.iter().find(|ws| ws.id == *cur_id) {
+                affected.extend(ws.wire_ids.iter().cloned());
+            }
+        }
+        for wid in &affected {
+            if let Some(w) = self.scene.wires().iter().find(|w| w.id == *wid) {
+                self.dirty
+                    .mark_rect(w.bounds().adjust(-8.0, -8.0, 8.0, 8.0));
+            }
+            self.dirty.mark_wire(wid);
+        }
+        Change {
+            wires: !affected.is_empty(),
+            ..Change::default()
+        }
+    }
+
+    /// Highlight color for `wire_id` if it belongs to the currently hovered
+    /// oscilloscope card in the overlay.
+    pub fn hovered_wire_scope_color(&self, wire_id: &str) -> Option<draw::Color> {
+        let sid = self.hovered_wire_scope_id.as_deref()?;
+        let ws = self.scene.wire_scopes.iter().find(|ws| ws.id == sid)?;
+        let ch_idx = ws.wire_ids.iter().position(|id| id == wire_id)?;
+        let colors = ColorTheme::scope_color_strs(true);
+        let hex = colors.get(ch_idx).copied().unwrap_or(colors[0]);
+        Some(draw::parse_hex(hex))
+    }
+
+    /// Remove references to wires that no longer exist in the scene.
+    pub(crate) fn prune_wire_scopes(&mut self) -> bool {
+        if self.scene.wire_scopes.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        let wires = &self.scene.wires;
+        for ws in &mut self.scene.wire_scopes {
+            let before = ws.wire_ids.len();
+            ws.wire_ids
+                .retain(|wid| wires.iter().any(|w| w.id == *wid && w.closed()));
+            if ws.wire_ids.len() != before {
+                changed = true;
+            }
+        }
+        let before_scopes = self.scene.wire_scopes.len();
+        self.scene.wire_scopes.retain(|ws| !ws.wire_ids.is_empty());
+        if self.scene.wire_scopes.len() != before_scopes {
+            changed = true;
+        }
+        if let Some(hid) = &self.hovered_wire_scope_id {
+            if !self.scene.wire_scopes.iter().any(|ws| ws.id == *hid) {
+                self.hovered_wire_scope_id = None;
+            }
+        }
+        if changed {
+            let active_ids: Vec<String> = self
+                .scene
+                .wire_scopes
+                .iter()
+                .map(|ws| ws.id.clone())
+                .collect();
+            self.wire_scope_traces
+                .retain(|id, _| active_ids.iter().any(|a| a == id));
+            self.sync_running_wire_scopes();
+        }
+        changed
+    }
+
+    pub(crate) fn reset_wire_scope_runtime(&mut self) {
+        self.hovered_wire_scope_id = None;
+        self.wire_scope_traces.clear();
+        self.sync_next_wire_scope_num();
     }
 
     pub fn pin_current(&self, pin: &str) -> Option<f64> {

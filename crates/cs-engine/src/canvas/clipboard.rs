@@ -84,6 +84,9 @@ impl Canvas {
             }
         }
         c.wires = true;
+        if self.prune_wire_scopes() {
+            c.plots = true;
+        }
         c.merge(self.refresh_sim());
         c.merge(self.refresh_props());
         c
@@ -102,6 +105,9 @@ impl Canvas {
             }
         }
         c.wires = true;
+        if self.prune_wire_scopes() {
+            c.plots = true;
+        }
         c.merge(self.refresh_sim());
         c.merge(self.refresh_props());
         c

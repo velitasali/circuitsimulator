@@ -102,6 +102,8 @@ pub struct Circuit {
     pub la_threshold_f: f64,
     /// Trigger channel for logic analyzer `ScopeSampler::push_digital` (`-1` = none).
     pub la_trigger: i32,
+    /// Passive virtual oscilloscope probes watching wire pin nodes `(scope_id, pin_ids)`.
+    pub wire_scopes: Vec<(String, Vec<String>)>,
 }
 
 impl Default for Circuit {
@@ -151,6 +153,7 @@ impl Default for Circuit {
             la_threshold_r: crate::LA_THRESHOLD_DEFAULT,
             la_threshold_f: crate::LA_THRESHOLD_DEFAULT,
             la_trigger: -1,
+            wire_scopes: Vec::new(),
         }
     }
 }

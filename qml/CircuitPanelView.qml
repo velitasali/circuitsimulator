@@ -80,6 +80,7 @@ Item {
         if ( id === "components" ) return "developer_board"
         if ( id === "files" ) return "folder_open"
         if ( id === "properties" ) return "tune"
+        if ( id === "scopes" ) return "monitoring"
         if ( id === "editor" ) return "code"
         if ( id === "simLog" ) return "terminal"
         if ( id === "compLog" ) return "bug_report"
@@ -91,6 +92,7 @@ Item {
         if ( id === "components" ) return I18n.tr( "Components" )
         if ( id === "files" ) return I18n.tr( "Files" )
         if ( id === "properties" ) return I18n.tr( "Properties" )
+        if ( id === "scopes" ) return I18n.tr( "Oscilloscopes" )
         if ( id === "editor" ) return I18n.tr( "Editor" )
         if ( id === "simLog" ) return I18n.tr( "Simulator Messages" )
         if ( id === "compLog" ) return I18n.tr( "Compiler Messages" )
@@ -784,6 +786,617 @@ Item {
         }
     }
 
+    // ---- Multi-Oscilloscope overlay --------------------------------------
+    OverlayShell {
+        id: scopesOverlay
+        objectName: "scopesPanel"
+        panelId: "scopes"
+
+        property string hoveredScopeId: ""
+
+        onVisibleChanged: {
+            if ( !scopesOverlay.visible && scopesOverlay.hoveredScopeId !== "" ) {
+                scopesOverlay.hoveredScopeId = ""
+                CircuitCanvas.setHoveredWireScope( "" )
+            }
+        }
+
+        function setHoveredScope( sid: string ): void {
+            if ( scopesOverlay.hoveredScopeId === sid )
+                return
+            scopesOverlay.hoveredScopeId = sid
+            CircuitCanvas.setHoveredWireScope( sid )
+        }
+
+        function clearHoveredScope( sid: string ): void {
+            if ( scopesOverlay.hoveredScopeId === sid ) {
+                scopesOverlay.hoveredScopeId = ""
+                CircuitCanvas.setHoveredWireScope( "" )
+            }
+        }
+
+        function formatTimeDiv( val: real ): string {
+            if ( !isFinite( val ) || val <= 0 )
+                return "1 ms/div"
+            var units = [
+                { lim: 1e-6, scale: 1e9, u: "ns" },
+                { lim: 1e-3, scale: 1e6, u: "µs" },
+                { lim: 1.0,  scale: 1e3, u: "ms" },
+                { lim: 1e9,  scale: 1.0, u: "s" }
+            ]
+            for ( var i = 0; i < units.length; ++i ) {
+                if ( val < units[i].lim * 0.9999 || i === units.length - 1 ) {
+                    var n = val * units[i].scale
+                    var s = ( Math.abs( n - Math.round( n ) ) < 0.01 )
+                            ? String( Math.round( n ) )
+                            : Number( n.toPrecision( 3 ) ).toString()
+                    return s + " " + units[i].u + "/div"
+                }
+            }
+            return "1 ms/div"
+        }
+
+        function formatTimePos( val: real ): string {
+            if ( !isFinite( val ) || Math.abs( val ) < 1e-12 )
+                return "0 s"
+            var sign = val < 0 ? "-" : "+"
+            var abs = Math.abs( val )
+            var units = [
+                { lim: 1e-6, scale: 1e9, u: "ns" },
+                { lim: 1e-3, scale: 1e6, u: "µs" },
+                { lim: 1.0,  scale: 1e3, u: "ms" },
+                { lim: 1e9,  scale: 1.0, u: "s" }
+            ]
+            for ( var i = 0; i < units.length; ++i ) {
+                if ( abs < units[i].lim * 0.9999 || i === units.length - 1 ) {
+                    var n = abs * units[i].scale
+                    var s = ( Math.abs( n - Math.round( n ) ) < 0.01 )
+                            ? String( Math.round( n ) )
+                            : Number( n.toPrecision( 3 ) ).toString()
+                    return sign + s + " " + units[i].u
+                }
+            }
+            return "0 s"
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 4
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 4
+                Layout.rightMargin: 2
+                spacing: 6
+
+                AppIcon {
+                    icon: "monitoring"
+                    size: 16
+                    color: appTheme.windowText
+                    opacity: 0.8
+                }
+                AppText {
+                    text: I18n.tr( "Oscilloscopes" )
+                    font.pixelSize: App.fontSmall
+                    font.bold: true
+                    color: appTheme.windowText
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+                AppToolButton {
+                    id: scopesCloseBtn
+                    visible: scopesOverlay.isFloatingNow
+                    Layout.preferredWidth: 22
+                    Layout.preferredHeight: 22
+                    padding: 0
+                    focusPolicy: Qt.NoFocus
+                    ToolTip.visible: scopesCloseBtn.hovered
+                    ToolTip.text: I18n.tr( "Close" )
+                    onClicked: CircuitPanel.hideScopes()
+                    contentItem: Item {
+                        implicitWidth: 16
+                        implicitHeight: 16
+                        AppIcon {
+                            anchors.centerIn: parent
+                            icon: "close"
+                            size: 15
+                            color: appTheme.windowText
+                        }
+                    }
+                }
+            }
+
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+
+                Flickable {
+                    id: scopesFlick
+                    anchors.fill: parent
+                    visible: CircuitCanvas.wireScopes && CircuitCanvas.wireScopes.length > 0
+                    clip: true
+                    contentWidth: scopesFlick.width
+                    contentHeight: scopesColumn.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    flickableDirection: Flickable.VerticalFlick
+                    ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
+
+                    ColumnLayout {
+                        id: scopesColumn
+                        width: scopesFlick.width
+                        spacing: 6
+
+                        Repeater {
+                            model: CircuitCanvas.wireScopes
+                            delegate: Rectangle {
+                                id: scopeCard
+                                required property var modelData
+                                readonly property string scopeId: String( scopeCard.modelData.id || "" )
+                                property real timeDiv: Number( scopeCard.modelData.timeDiv || 1e-3 )
+                                property real timePos: Number( scopeCard.modelData.timePos || 0.0 )
+                                property string voltDivText: "1 V/div"
+                                property bool paintQueued: false
+
+                                Layout.fillWidth: true
+                                implicitHeight: scopeCardLayout.implicitHeight + 10
+                                radius: 10
+                                color: appTheme.base
+                                border.color: cardHover.hovered ? appTheme.highlight : appTheme.mid
+                                border.width: 1
+
+                                Component.onDestruction: scopesOverlay.clearHoveredScope( scopeCard.scopeId )
+
+                                HoverHandler {
+                                    id: cardHover
+                                    onHoveredChanged: {
+                                        if ( cardHover.hovered )
+                                            scopesOverlay.setHoveredScope( scopeCard.scopeId )
+                                        else
+                                            scopesOverlay.clearHoveredScope( scopeCard.scopeId )
+                                    }
+                                }
+
+                                function stepTimeDiv( dir: int ): void {
+                                    var next = UiUtils.stepLogList( UiUtils.timeDivSteps, scopeCard.timeDiv, dir )
+                                    if ( next !== scopeCard.timeDiv ) {
+                                        scopeCard.timeDiv = next
+                                        CircuitCanvas.setWireScopeTimeDiv( scopeCard.scopeId, next )
+                                    }
+                                }
+
+                                function zoomTimeDivAt( dir: int, anchorFraction: real ): void {
+                                    var next = UiUtils.stepLogList( UiUtils.timeDivSteps, scopeCard.timeDiv, dir )
+                                    if ( next !== scopeCard.timeDiv ) {
+                                        scopeCard.timeDiv = next
+                                        var frac = isFinite( anchorFraction ) ? Math.max( 0.0, Math.min( 1.0, anchorFraction ) ) : 0.5
+                                        scopeCard.timePos = CircuitCanvas.zoomWireScopeAt( scopeCard.scopeId, next, frac )
+                                    }
+                                }
+
+                                function stepTimePos( dir: int ): void {
+                                    var delta = ( scopeCard.timeDiv || 1e-3 ) / 10.0
+                                    var next = scopeCard.timePos + dir * delta
+                                    if ( Math.abs( next ) < delta * 0.01 )
+                                        next = 0.0
+                                    scopeCard.timePos = next
+                                    CircuitCanvas.setWireScopeTimePos( scopeCard.scopeId, next )
+                                }
+
+                                function resetTimePos(): void {
+                                    if ( scopeCard.timePos !== 0.0 ) {
+                                        scopeCard.timePos = 0.0
+                                        CircuitCanvas.setWireScopeTimePos( scopeCard.scopeId, 0.0 )
+                                    }
+                                }
+
+                                function paintNow(): void {
+                                    scopeCard.paintQueued = false
+                                    if ( !scopesOverlay.visible || !overlayScopeScreen )
+                                        return
+                                    if ( overlayScopeScreen.width < 2 || overlayScopeScreen.height < 2 )
+                                        return
+                                    scopeCard.timeDiv = CircuitCanvas.wireScopeTimeDiv( scopeCard.scopeId )
+                                    scopeCard.timePos = CircuitCanvas.wireScopeTimePos( scopeCard.scopeId )
+                                    CircuitCanvas.paintOverlayScope(
+                                        overlayScopeScreen.slotId,
+                                        scopeCard.scopeId,
+                                        overlayScopeScreen.width,
+                                        overlayScopeScreen.height,
+                                        Screen.devicePixelRatio || 1
+                                    )
+                                    scopeCard.voltDivText = CircuitCanvas.overlayScopeVoltDivText(
+                                        scopeCard.scopeId,
+                                        overlayScopeScreen.height
+                                    )
+                                }
+
+                                function schedulePaint(): void {
+                                    if ( !scopesOverlay.visible || scopeCard.paintQueued )
+                                        return
+                                    scopeCard.paintQueued = true
+                                    Qt.callLater( scopeCard.paintNow )
+                                }
+
+                                Connections {
+                                    target: CircuitCanvas
+                                    function onPlotsChanged(): void { scopeCard.schedulePaint() }
+                                    function onWireScopesChanged(): void { scopeCard.schedulePaint() }
+                                }
+
+                                Connections {
+                                    target: scopesOverlay
+                                    function onVisibleChanged(): void {
+                                        if ( scopesOverlay.visible )
+                                            scopeCard.schedulePaint()
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    id: scopeCardLayout
+                                    anchors.fill: parent
+                                    anchors.margins: 5
+                                    spacing: 4
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: 3
+                                        Layout.rightMargin: 1
+                                        spacing: 6
+
+                                        AppText {
+                                            text: scopeCard.modelData.name || ""
+                                            font.pixelSize: App.fontSmall
+                                            font.bold: true
+                                            color: appTheme.windowText
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Row {
+                                            spacing: 4
+                                            Layout.fillWidth: true
+
+                                            Repeater {
+                                                model: scopeCard.modelData.channels || []
+                                                delegate: Rectangle {
+                                                    id: chDot
+                                                    required property var modelData
+                                                    width: 8
+                                                    height: 8
+                                                    radius: 4
+                                                    color: chDot.modelData.color
+                                                }
+                                            }
+                                        }
+
+                                        AppText {
+                                            text: scopeCard.voltDivText
+                                            font.pixelSize: App.fontMicro
+                                            color: appTheme.windowText
+                                            opacity: 0.65
+                                        }
+
+                                        AppToolButton {
+                                            id: removeScopeBtn
+                                            Layout.preferredWidth: 20
+                                            Layout.preferredHeight: 20
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            ToolTip.visible: removeScopeBtn.hovered
+                                            ToolTip.text: I18n.tr( "Remove Scope" )
+                                            onClicked: {
+                                                scopesOverlay.clearHoveredScope( scopeCard.scopeId )
+                                                CircuitCanvas.removeWireScope( scopeCard.scopeId )
+                                            }
+                                            contentItem: Item {
+                                                implicitWidth: 14
+                                                implicitHeight: 14
+                                                AppIcon {
+                                                    anchors.centerIn: parent
+                                                    icon: "close"
+                                                    size: 13
+                                                    color: appTheme.windowText
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        id: scopeScreenBox
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 120
+                                        radius: 7
+                                        color: Oscilloscope.paperColor
+                                        border.color: appTheme.mid
+                                        border.width: 1
+                                        clip: true
+
+                                        property real dpr: Screen.devicePixelRatio
+                                        onDprChanged: scopeCard.schedulePaint()
+
+                                        OverlayScopeScreen {
+                                            id: overlayScopeScreen
+                                            anchors.fill: parent
+                                            anchors.margins: 1
+                                            onWidthChanged: scopeCard.schedulePaint()
+                                            onHeightChanged: scopeCard.schedulePaint()
+                                            Component.onCompleted: scopeCard.schedulePaint()
+                                        }
+
+                                        // Floating wire legend inside the top of the screen so hovering never shifts layout.
+                                        Rectangle {
+                                            anchors.top: parent.top
+                                            anchors.left: parent.left
+                                            anchors.topMargin: 5
+                                            anchors.leftMargin: 5
+                                            width: Math.min( scopeScreenBox.width - 10, wireLegendFlow.childrenRect.width + 10 )
+                                            height: wireLegendFlow.childrenRect.height + 6
+                                            radius: 5
+                                            color: Oscilloscope.cursorFill
+                                            border.color: Oscilloscope.cursorBorder
+                                            border.width: 1
+                                            opacity: ( cardHover.hovered && ( scopeCard.modelData.channels || [] ).length > 0 ) ? 1.0 : 0.0
+                                            visible: opacity > 0.01
+                                            z: 1
+
+                                            Behavior on opacity { NumberAnimation { duration: 90 } }
+
+                                            Flow {
+                                                id: wireLegendFlow
+                                                x: 5
+                                                y: 3
+                                                width: Math.max( 1, scopeScreenBox.width - 20 )
+                                                spacing: 6
+
+                                                Repeater {
+                                                    model: scopeCard.modelData.channels || []
+                                                    delegate: Row {
+                                                        id: wireChip
+                                                        required property var modelData
+                                                        spacing: 4
+
+                                                        Rectangle {
+                                                            width: 7
+                                                            height: 7
+                                                            radius: 3.5
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            color: wireChip.modelData.color
+                                                        }
+                                                        AppText {
+                                                            text: String( wireChip.modelData.wireId || "" )
+                                                            font.pixelSize: App.fontMicro
+                                                            color: Oscilloscope.cursorText
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: overlayScopeMouse
+                                            anchors.fill: parent
+                                            z: 2
+                                            acceptedButtons: Qt.LeftButton
+                                            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                            property real lastDragX: 0
+
+                                            onPressed: (mouse) => {
+                                                overlayScopeMouse.lastDragX = mouse.x
+                                            }
+                                            onPositionChanged: (mouse) => {
+                                                if ( pressed && ( mouse.buttons & Qt.LeftButton ) ) {
+                                                    var dx = mouse.x - overlayScopeMouse.lastDragX
+                                                    overlayScopeMouse.lastDragX = mouse.x
+                                                    var span = ( scopeCard.timeDiv || 1e-3 ) * CircuitCanvas.overlayScopeHDivs( width )
+                                                    var dt = ( dx / Math.max( width, 1 ) ) * span
+                                                    var next = scopeCard.timePos + dt
+                                                    scopeCard.timePos = next
+                                                    CircuitCanvas.setWireScopeTimePos( scopeCard.scopeId, next )
+                                                }
+                                            }
+                                            onDoubleClicked: scopeCard.resetTimePos()
+                                            onWheel: (wheel) => {
+                                                var dx = 0
+                                                if ( wheel.pixelDelta && wheel.pixelDelta.x !== 0 )
+                                                    dx = wheel.pixelDelta.x
+                                                else if ( wheel.angleDelta && wheel.angleDelta.x !== 0 )
+                                                    dx = wheel.angleDelta.x / 120.0 * 25.0
+                                                if ( dx !== 0 ) {
+                                                    var span = ( scopeCard.timeDiv || 1e-3 ) * CircuitCanvas.overlayScopeHDivs( width )
+                                                    var dt = ( dx / Math.max( width, 1 ) ) * span
+                                                    var next = scopeCard.timePos + dt
+                                                    scopeCard.timePos = next
+                                                    CircuitCanvas.setWireScopeTimePos( scopeCard.scopeId, next )
+                                                    wheel.accepted = true
+                                                }
+                                                var dy = wheel.angleDelta ? wheel.angleDelta.y : 0
+                                                var anchor = Math.max( 0.0, Math.min( 1.0, wheel.x / Math.max( width, 1 ) ) )
+                                                if ( dy > 0 ) {
+                                                    scopeCard.zoomTimeDivAt( -1, anchor )
+                                                    wheel.accepted = true
+                                                } else if ( dy < 0 ) {
+                                                    scopeCard.zoomTimeDivAt( 1, anchor )
+                                                    wheel.accepted = true
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: 3
+                                        Layout.rightMargin: 1
+                                        spacing: 4
+
+                                        AppText {
+                                            text: I18n.tr( "Time / Div" )
+                                            font.pixelSize: App.fontMicro
+                                            color: appTheme.windowText
+                                            opacity: 0.7
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        AppToolButton {
+                                            Layout.preferredWidth: 20
+                                            Layout.preferredHeight: 20
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: scopeCard.stepTimeDiv( -1 )
+                                            contentItem: AppText {
+                                                text: "−"
+                                                font.pixelSize: App.fontSmall
+                                                font.bold: true
+                                                color: appTheme.windowText
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+
+                                        AppText {
+                                            Layout.preferredWidth: 74
+                                            horizontalAlignment: Text.AlignHCenter
+                                            text: scopesOverlay.formatTimeDiv( scopeCard.timeDiv )
+                                            font.pixelSize: App.fontMicro
+                                            font.bold: true
+                                            color: appTheme.windowText
+                                        }
+
+                                        AppToolButton {
+                                            Layout.preferredWidth: 20
+                                            Layout.preferredHeight: 20
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: scopeCard.stepTimeDiv( 1 )
+                                            contentItem: AppText {
+                                                text: "+"
+                                                font.pixelSize: App.fontSmall
+                                                font.bold: true
+                                                color: appTheme.windowText
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: 3
+                                        Layout.rightMargin: 1
+                                        spacing: 4
+
+                                        AppText {
+                                            text: I18n.tr( "Time Pos" )
+                                            font.pixelSize: App.fontMicro
+                                            color: appTheme.windowText
+                                            opacity: 0.7
+                                        }
+
+                                        AppToolButton {
+                                            id: resetTimePosBtn
+                                            visible: Math.abs( scopeCard.timePos ) > 1e-12
+                                            Layout.preferredWidth: 18
+                                            Layout.preferredHeight: 18
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            ToolTip.visible: resetTimePosBtn.hovered
+                                            ToolTip.text: I18n.tr( "Reset Time Pos" )
+                                            onClicked: scopeCard.resetTimePos()
+                                            contentItem: Item {
+                                                implicitWidth: 12
+                                                implicitHeight: 12
+                                                AppIcon {
+                                                    anchors.centerIn: parent
+                                                    icon: "restart_alt"
+                                                    size: 12
+                                                    color: appTheme.windowText
+                                                }
+                                            }
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        AppToolButton {
+                                            Layout.preferredWidth: 20
+                                            Layout.preferredHeight: 20
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: scopeCard.stepTimePos( -1 )
+                                            contentItem: AppText {
+                                                text: "−"
+                                                font.pixelSize: App.fontSmall
+                                                font.bold: true
+                                                color: appTheme.windowText
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+
+                                        AppText {
+                                            Layout.preferredWidth: 74
+                                            horizontalAlignment: Text.AlignHCenter
+                                            text: scopesOverlay.formatTimePos( scopeCard.timePos )
+                                            font.pixelSize: App.fontMicro
+                                            font.bold: true
+                                            color: appTheme.windowText
+                                        }
+
+                                        AppToolButton {
+                                            Layout.preferredWidth: 20
+                                            Layout.preferredHeight: 20
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: scopeCard.stepTimePos( 1 )
+                                            contentItem: AppText {
+                                                text: "+"
+                                                font.pixelSize: App.fontSmall
+                                                font.bold: true
+                                                color: appTheme.windowText
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    visible: !CircuitCanvas.wireScopes || CircuitCanvas.wireScopes.length === 0
+                    radius: 10
+                    color: appTheme.base
+                    border.color: appTheme.mid
+                    border.width: 1
+
+                    Column {
+                        anchors.centerIn: parent
+                        width: parent.width - 32
+                        spacing: 8
+
+                        AppIcon {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            icon: "monitoring"
+                            size: 22
+                            color: appTheme.windowText
+                            opacity: 0.35
+                        }
+                        AppText {
+                            width: parent.width
+                            text: I18n.tr( "Right-click a wire to add it to an oscilloscope" )
+                            font.pixelSize: App.fontSmall
+                            color: appTheme.windowText
+                            opacity: 0.6
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ---- File Editor overlay ---------------------------------------------
     OverlayShell {
         id: editorOverlay
@@ -1073,9 +1686,9 @@ Item {
         }
     }
 
-    // ---- 6 Persistent corner icon buttons (never recreated on layout updates)
+    // ---- 7 Persistent corner icon buttons (never recreated on layout updates)
     Repeater {
-        model: ["components", "files", "properties", "editor", "simLog", "compLog"]
+        model: ["components", "files", "properties", "scopes", "editor", "simLog", "compLog"]
         delegate: Rectangle {
             id: cornerBtn
             required property string modelData

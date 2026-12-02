@@ -761,6 +761,8 @@ ApplicationWindow {
                 CircuitPanel.showSimLog()
             } else if (id === "view.focusCompLog") {
                 CircuitPanel.showCompLog()
+            } else if (id === "view.focusScopes") {
+                CircuitPanel.clickCornerButton("scopes")
             } else if (id === "view.sidePanel") {
                 CircuitPanel.togglePanel("components")
             } else if (id === "view.editorPanel") {

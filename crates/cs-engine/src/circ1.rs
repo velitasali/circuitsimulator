@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use crate::components::{Component, Part, PropError};
 use crate::elements::{Comp, Kind};
+use crate::instruments::{SCOPE_CHANNELS, SCOPE_TIME_DIV_DEFAULT, WireScope};
 use crate::mcu::{self, McuItemSpec};
 use crate::qemu::QemuComp;
 use crate::settings::CircSettings;
@@ -48,6 +49,7 @@ pub struct ParsedConnector {
     pub start: String,
     pub end: String,
     pub points: Vec<(f64, f64)>,
+    pub show_meter: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1314,18 +1316,50 @@ pub fn write_component_item<T: Component>(
 }
 
 pub fn write_connector(c: &ParsedConnector) -> String {
+    let meter_attr = if c.show_meter {
+        " showMeter=\"true\""
+    } else {
+        ""
+    };
     format!(
-        "<item itemtype=\"Connector\" CircId=\"{}\" startpinid=\"{}\" endpinid=\"{}\" pointList=\"{}\" />\n",
+        "<item itemtype=\"Connector\" CircId=\"{}\" startpinid=\"{}\" endpinid=\"{}\" pointList=\"{}\"{} />\n",
         c.id,
         c.start,
         c.end,
         fmt_point_list(&c.points),
+        meter_attr,
     )
+}
+
+pub fn write_wire_scope(ws: &WireScope) -> String {
+    let wires = ws.wire_ids.join(",");
+    let name = escape_xml_attr(&ws.name);
+    let id = escape_xml_attr(&ws.id);
+    format!(
+        "<wirescope id=\"{id}\" name=\"{name}\" wires=\"{wires}\" timeDiv=\"{}\" timePos=\"{}\" />\n",
+        ws.time_div, ws.time_pos
+    )
+}
+
+fn escape_xml_attr(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 pub fn write_circ1(
     item_lines: &[String],
     connectors: &[ParsedConnector],
+    circ: &CircSettings,
+) -> String {
+    write_circ1_with_scopes(item_lines, connectors, &[], circ)
+}
+
+pub fn write_circ1_with_scopes(
+    item_lines: &[String],
+    connectors: &[ParsedConnector],
+    wire_scopes: &[WireScope],
     circ: &CircSettings,
 ) -> String {
     let mut out = write_circuit_header(circ);
@@ -1334,6 +1368,11 @@ pub fn write_circ1(
     }
     for c in connectors {
         out.push_str(&write_connector(c));
+    }
+    for ws in wire_scopes {
+        if !ws.wire_ids.is_empty() {
+            out.push_str(&write_wire_scope(ws));
+        }
     }
     out.push_str("</circuit>\n");
     out
@@ -1412,6 +1451,7 @@ pub struct ParsedCirc1 {
     pub circ: CircSettings,
     pub items: Vec<ParsedCirc1Item>,
     pub connectors: Vec<ParsedConnector>,
+    pub wire_scopes: Vec<WireScope>,
     pub skipped: Vec<String>,
 }
 
@@ -1645,6 +1685,7 @@ pub fn parse_circ1(src: &str) -> Result<ParsedCirc1> {
     let mut circ = CircSettings::default();
     let mut items = Vec::new();
     let mut connectors = Vec::new();
+    let mut wire_scopes = Vec::new();
     let mut saw_circuit = false;
 
     for raw in src.lines() {
@@ -1660,6 +1701,13 @@ pub fn parse_circ1(src: &str) -> Result<ParsedCirc1> {
             };
             version = Some(v);
             apply_circ_settings(&props, &mut circ);
+            continue;
+        }
+        if line.starts_with("<wirescope") {
+            let props = parse_xml_props(line);
+            if let Some(ws) = parse_wire_scope(&props, wire_scopes.len()) {
+                wire_scopes.push(ws);
+            }
             continue;
         }
         if !line.starts_with("<item") {
@@ -1698,7 +1746,48 @@ pub fn parse_circ1(src: &str) -> Result<ParsedCirc1> {
         circ,
         items,
         connectors,
+        wire_scopes,
         skipped: Vec::new(),
+    })
+}
+
+fn parse_wire_scope(props: &[(String, String)], n: usize) -> Option<WireScope> {
+    let wires_raw = prop(props, "wires")?;
+    let wire_ids: Vec<String> = wires_raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .take(SCOPE_CHANNELS)
+        .map(str::to_string)
+        .collect();
+    if wire_ids.is_empty() {
+        return None;
+    }
+    let idx = n + 1;
+    let id = prop(props, "id")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("WireScope-{idx}"));
+    let name = prop(props, "name")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("Scope {idx}"));
+    let time_div = prop(props, "timeDiv")
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| v.clamp(1e-9, 100.0))
+        .unwrap_or(SCOPE_TIME_DIV_DEFAULT);
+    let time_pos = prop(props, "timePos")
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(-1e6, 1e6))
+        .unwrap_or(0.0);
+    Some(WireScope {
+        id,
+        name,
+        wire_ids,
+        time_div,
+        time_pos,
     })
 }
 
@@ -1749,12 +1838,16 @@ fn parse_connector(properties: Vec<(String, String)>, n: usize) -> Result<Parsed
     let mut end = None;
     let mut id = String::new();
     let mut points = Vec::new();
+    let mut show_meter = false;
     for (k, v) in properties {
         match k.as_str() {
             "startpinid" | "start" => start = Some(v),
             "endpinid" | "end" => end = Some(v),
             "CircId" | "uid" | "id" => id = v,
             "pointList" => points = parse_point_list(&v),
+            "showMeter" | "ShowMeter" => {
+                show_meter = v.eq_ignore_ascii_case("true") || v == "1";
+            }
             _ => {}
         }
     }
@@ -1768,6 +1861,7 @@ fn parse_connector(properties: Vec<(String, String)>, n: usize) -> Result<Parsed
                 start: s,
                 end: e,
                 points,
+                show_meter,
             })
         }
         _ => Err(Error::Parse(
@@ -2045,6 +2139,7 @@ mod tests {
             start: "R-1-lPin".into(),
             end: "R-2-rPin".into(),
             points: vec![(0.0, 0.0), (16.0, 0.0)],
+            show_meter: true,
         };
         let xml = write_circ1(&[], &[c.clone()], &CircSettings::default());
         let parsed = parse_circ1(&xml).unwrap();
@@ -2053,6 +2148,7 @@ mod tests {
         assert_eq!(parsed.connectors[0].start, "R-1-lPin");
         assert_eq!(parsed.connectors[0].end, "R-2-rPin");
         assert_eq!(parsed.connectors[0].points, c.points);
+        assert!(parsed.connectors[0].show_meter);
     }
 
     #[test]

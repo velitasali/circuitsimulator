@@ -27,6 +27,8 @@ pub struct Wire {
     /// C++ `Connector::m_isBus`. Thicker stroke, no chevrons, no mix with
     /// non-bus pins/wires.
     pub is_bus: bool,
+    /// Persistent on-canvas voltage & current meter readout attached to this wire.
+    pub show_meter: bool,
     /// Per-segment: a slant the user asked for (`ConnectorLine::m_freeDiag`).
     /// Routing leaves those alone. Length is `points.len() - 1`.
     free_diag: Vec<bool>,
@@ -44,6 +46,7 @@ impl Wire {
             points: vec![at, at],
             selected: false,
             is_bus: false,
+            show_meter: false,
             free_diag: vec![false],
             act_line: 0,
         }
@@ -67,6 +70,7 @@ impl Wire {
             points,
             selected: false,
             is_bus: false,
+            show_meter: false,
             free_diag: Vec::new(),
             act_line: 0,
         };
@@ -147,7 +151,62 @@ impl Wire {
         let mut b = Wire::from_saved(new_id, mid_start, end, b_pts);
         a.is_bus = self.is_bus;
         b.is_bus = self.is_bus;
+        a.show_meter = self.show_meter;
         Some((a, b, split_pt))
+    }
+
+    /// Anchor point `(midpoint, horizontal)` for a wire-attached meter readout.
+    /// Uses the midpoint of the longest segment so the badge stays clear of bends.
+    pub fn meter_anchor(&self) -> Option<(Point, bool)> {
+        if self.points.len() < 2 {
+            return None;
+        }
+        let mut best_len = -1.0;
+        let mut best_mid = self.points[0];
+        let mut best_horiz = true;
+        for seg in self.points.windows(2) {
+            let dx = seg[1].x - seg[0].x;
+            let dy = seg[1].y - seg[0].y;
+            let len = dx.hypot(dy);
+            if len > best_len {
+                best_len = len;
+                best_mid = Point::new(0.5 * (seg[0].x + seg[1].x), 0.5 * (seg[0].y + seg[1].y));
+                best_horiz = dx.abs() >= dy.abs();
+            }
+        }
+        Some((best_mid, best_horiz))
+    }
+
+    /// Scene-space bounding box of the two-line wire meter text with dimensions
+    /// `(block_w, block_h)`.
+    pub fn meter_badge_rect(&self, block_w: f64, block_h: f64) -> Option<Rect> {
+        let (mid, horiz) = self.meter_anchor()?;
+        if horiz {
+            let gap = 2.5;
+            Some(Rect::new(
+                mid.x - block_w * 0.5,
+                mid.y - gap - block_h,
+                block_w,
+                block_h,
+            ))
+        } else {
+            let gap = 3.5;
+            Some(Rect::new(
+                mid.x + gap,
+                mid.y - block_h * 0.5,
+                block_w,
+                block_h,
+            ))
+        }
+    }
+
+    /// Conservative dirty/cull rect covering the wire's meter readout when enabled.
+    pub fn meter_dirty_rect(&self) -> Option<Rect> {
+        if !self.show_meter {
+            return None;
+        }
+        self.meter_badge_rect(72.0, 16.0)
+            .map(|r| r.adjust(-6.0, -6.0, 6.0, 6.0))
     }
 
     pub fn drawing(&self) -> bool {

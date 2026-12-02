@@ -50,6 +50,9 @@ pub fn paint_scene(d: &mut dyn Draw, ctx: &PaintCtx<'_>) {
     for w in scene.wires() {
         paint_wire_chevrons(d, ctx, w);
     }
+    for w in scene.wires() {
+        paint_wire_meter(d, ctx, w);
+    }
     paint_linking_overlay(d, ctx, scene);
     paint_label_detent_overlay(d, ctx, scene);
 }
@@ -342,7 +345,13 @@ pub fn paint_wire(d: &mut dyn Draw, ctx: &PaintCtx<'_>, w: &Wire) {
         return;
     }
     let pts: Vec<[f64; 2]> = w.points.iter().map(|p| [p.x, p.y]).collect();
-    let color = if w.selected {
+    let scope_highlight = ctx.canvas.hovered_wire_scope_color(&w.id);
+    if let Some(hi) = scope_highlight {
+        d.polyline(&pts, hi.fade(0.32), 6.0, false);
+    }
+    let color = if let Some(hi) = scope_highlight {
+        hi
+    } else if w.selected {
         ctx.pal.band
     } else if ctx.canvas.sim_running() && ctx.canvas.circ_settings().animate_logic {
         let v = ctx.canvas.pin_voltage(&w.start_pin).unwrap_or(0.0);
@@ -354,7 +363,9 @@ pub fn paint_wire(d: &mut dyn Draw, ctx: &PaintCtx<'_>, w: &Wire) {
     } else {
         ctx.pal.wire
     };
-    let width = if w.is_bus {
+    let width = if scope_highlight.is_some() {
+        (if w.is_bus { BUS_WIRE_WIDTH } else { WIRE_WIDTH }).max(2.2)
+    } else if w.is_bus {
         BUS_WIRE_WIDTH
     } else if w.drawing() {
         WIRE_WIDTH * 1.2
@@ -380,6 +391,36 @@ pub fn paint_wire_chevrons(d: &mut dyn Draw, ctx: &PaintCtx<'_>, w: &Wire) {
                 ctx.pal.border,
             );
         }
+    }
+}
+
+pub fn paint_wire_meter(d: &mut dyn Draw, ctx: &PaintCtx<'_>, w: &Wire) {
+    if !w.show_meter || w.drawing() || w.is_bus {
+        return;
+    }
+    let Some((v_text, i_text)) = ctx.canvas.wire_meter_values(w) else {
+        return;
+    };
+    let Some((mid, horiz)) = w.meter_anchor() else {
+        return;
+    };
+    let font_size = 5.5;
+    let line_step = 6.2;
+    let alpha = if ctx.canvas.sim_running() { 0.95 } else { 0.55 };
+    let v_color = ctx.pal.component_id_text.fade(alpha);
+    let i_color = ctx.pal.component_val_text.fade(alpha);
+
+    if horiz {
+        let i_y = mid.y - 5.0;
+        let v_y = i_y - line_step;
+        d.text(mid.x, v_y, &v_text, font_size, v_color, Align::Center);
+        d.text(mid.x, i_y, &i_text, font_size, i_color, Align::Center);
+    } else {
+        let tx = mid.x + 3.5;
+        let v_y = mid.y - line_step;
+        let i_y = mid.y + 0.5;
+        d.text(tx, v_y, &v_text, font_size, v_color, Align::TopLeft);
+        d.text(tx, i_y, &i_text, font_size, i_color, Align::TopLeft);
     }
 }
 

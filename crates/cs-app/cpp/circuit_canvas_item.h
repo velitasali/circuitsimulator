@@ -64,3 +64,21 @@ public:
     explicit LogicScreenItem(QQuickItem *parent = nullptr)
         : ScreenItem(CS_FRAME_LOGIC, parent) {}
 };
+
+// Dynamically slotted oscilloscope display for the multi-scope overlay.
+class OverlayScopeScreenItem : public QQuickItem {
+    Q_OBJECT
+    Q_PROPERTY(int slotId READ slotId CONSTANT)
+public:
+    explicit OverlayScopeScreenItem(QQuickItem *parent = nullptr);
+    ~OverlayScopeScreenItem() override;
+
+    int slotId() const { return m_slot; }
+
+protected:
+    QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *) override;
+
+private:
+    int m_slot = -1;
+    uint64_t m_last_generation = 0;
+};

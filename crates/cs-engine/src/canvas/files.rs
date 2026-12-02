@@ -1233,6 +1233,7 @@ impl Canvas {
         self.file_path = None;
         self.hovered_pin = None;
         self.history.clear();
+        self.reset_wire_scope_runtime();
         self.pending = None;
         self.prop_uid = None;
         self.prop_open = false;
@@ -1352,6 +1353,7 @@ impl Canvas {
         self.resolve_shape_images();
         self.hovered_pin = None;
         self.history.clear();
+        self.reset_wire_scope_runtime();
         self.pending = None;
         self.prop_uid = None;
         self.prop_open = false;

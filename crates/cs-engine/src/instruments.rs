@@ -32,6 +32,8 @@ pub const SCOPE_TIME_DIV_DEFAULT: f64 = 1e-3;
 /// The default window is about ten rows tall; a wider window shows more time
 /// and a taller one shows more volts. The square does not scale with the window.
 pub const SCOPE_DIV_PX: f64 = 48.0;
+/// Logical pixels per graticule division in the compact multi-oscilloscope overlay.
+pub const OVERLAY_SCOPE_DIV_PX: f64 = 24.0;
 /// Expanded logic analyzer rows. Row height follows the window, and each time
 /// column is one row wide, so a wider window shows more time.
 pub const LA_WINDOW_ROWS: usize = 8;
@@ -114,6 +116,24 @@ pub fn scope_v_divs_per_track(height: f64, _tracks: i32) -> f64 {
         return 10.0;
     }
     (height / SCOPE_DIV_PX).max(0.25)
+}
+
+/// Horizontal divisions for a compact overlay oscilloscope of `width` logical pixels.
+pub fn overlay_scope_h_divs(width: f64) -> f64 {
+    if !width.is_finite() || width < 2.0 {
+        10.0
+    } else {
+        (width / OVERLAY_SCOPE_DIV_PX).max(0.25)
+    }
+}
+
+/// Vertical divisions for a compact overlay oscilloscope of `height` logical pixels.
+pub fn overlay_scope_v_divs(height: f64) -> f64 {
+    if !height.is_finite() || height < 2.0 {
+        5.0
+    } else {
+        (height / OVERLAY_SCOPE_DIV_PX).max(0.25)
+    }
 }
 
 /// Time columns in the expanded logic analyzer. Cells are square: a column is
@@ -1392,11 +1412,51 @@ fn sanitize_vcd_name(raw: &str, fallback_idx: usize) -> String {
     }
 }
 
+/// Definition of a virtual oscilloscope attached to one or more schematic wires
+/// and rendered in the multi-oscilloscope overlay.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WireScope {
+    pub id: String,
+    pub name: String,
+    pub wire_ids: Vec<String>,
+    pub time_div: f64,
+    pub time_pos: f64,
+}
+
+/// Auto-fit a common `(volt_div, volt_pos)` across all connected channels in
+/// `buf` so signals of arbitrary amplitude are legible without manual controls.
+pub fn fit_scope_buffer(buf: &PlotBuffer, v_divs: f64) -> ([f64; 4], [f64; 4]) {
+    let mut min_v = f64::INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+    for ch in buf.channels.iter().take(SCOPE_CHANNELS) {
+        if !ch.connected {
+            continue;
+        }
+        let samples = if !ch.plot.is_empty() {
+            &ch.plot
+        } else {
+            &ch.samples
+        };
+        for &v in samples {
+            if v.is_finite() {
+                min_v = min_v.min(v);
+                max_v = max_v.max(v);
+            }
+        }
+    }
+    if !min_v.is_finite() || !max_v.is_finite() {
+        return ([1.0; 4], [0.0; 4]);
+    }
+    let (vd, vp) = fit_volt_div(min_v, max_v, v_divs);
+    ([vd; 4], [vp; 4])
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct InstrumentState {
     pub meters: FxHashMap<String, MeterStats>,
     pub freq: FxHashMap<String, FreqMeterState>,
     pub scopes: FxHashMap<String, ScopeSampler>,
+    pub wire_scopes: FxHashMap<String, ScopeSampler>,
     pub las: FxHashMap<String, ScopeSampler>,
     /// Instrument ids whose sampler was blanked by `blank_channel` since the
     /// last canvas sync.
@@ -1408,6 +1468,7 @@ impl InstrumentState {
         self.meters.clear();
         self.freq.clear();
         self.scopes.clear();
+        self.wire_scopes.clear();
         self.las.clear();
         self.blanked_ids.clear();
     }

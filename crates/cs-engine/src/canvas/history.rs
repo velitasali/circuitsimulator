@@ -107,6 +107,9 @@ impl Canvas {
                     w.selected = snap.selected_wires.iter().any(|id| id == &w.id);
                 }
                 self.scene = scene;
+                self.prune_wire_scopes();
+                self.sync_next_wire_scope_num();
+                self.sync_running_wire_scopes();
                 self.drag = Drag::None;
                 self.hovered_resize_handle = None;
                 self.held_shortcut_keys.clear();

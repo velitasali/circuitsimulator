@@ -14898,5 +14898,21 @@ Program değişkenlerini listelemek için taslağı derleyin; ELF dosyası gerek
         <source>Later</source>
         <translation>Sonra</translation>
     </message>
+    <message>
+        <source>Edit Text</source>
+        <translation>Metni Düzenle</translation>
+    </message>
+    <message>
+        <source>Enter text...</source>
+        <translation>Metin girin...</translation>
+    </message>
+    <message>
+        <source>Ctrl+Enter to save</source>
+        <translation>Kaydetmek için Ctrl+Enter</translation>
+    </message>
+    <message>
+        <source>⌘+Enter to save</source>
+        <translation>Kaydetmek için ⌘+Enter</translation>
+    </message>
 </context>
 </TS>

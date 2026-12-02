@@ -312,6 +312,7 @@ Item {
         readonly property bool isMemory: itemType === "Memory" || itemType === "DynamicMemory" || itemType === "I2CRam"
         readonly property bool isFunction: itemType === "Function"
         readonly property bool isImage: itemType === "Image"
+        readonly property bool isText: itemType === "Text" || itemType === "TextComponent"
         readonly property bool isSdCard: itemType === "SdCard"
         readonly property bool isTunnel: itemType === "Tunnel"
         readonly property bool isProbe: itemType === "Probe"
@@ -330,7 +331,7 @@ Item {
         readonly property bool tunnelHasName: CircuitCanvas.selectedTunnelName.length > 0
         readonly property bool probePause: CircuitCanvas.selectedProbePause
         readonly property bool hasSpecial: isWaveGen || isOsc || isLa || isMcu || isSerial || isSubPackage || isSubc
-            || isMemory || isFunction || isImage || isSdCard || isTunnel || isProbe || isTestUnit || isDcMotor || isLinker
+            || isMemory || isFunction || isImage || isText || isSdCard || isTunnel || isProbe || isTestUnit || isDcMotor || isLinker
 
         function syncSubMenuRow(sub: AppContextMenu, shown: bool): void {
             for (var i = 0; i < count; i++) {
@@ -576,6 +577,13 @@ Item {
             iconLigature: "folder_open"
             visible: itemMenu.isFunction
             onTriggered: loadFunctionsDialog.open()
+        }
+
+        ContextMenuItem {
+            text: I18n.tr("Edit Text")
+            iconLigature: "edit"
+            visible: itemMenu.isText
+            onTriggered: editTextDialog.openFor(itemMenu.itemUid)
         }
 
         ContextMenuItem {
@@ -985,6 +993,9 @@ Item {
     }
     RenameTunnelDialog {
         id: renameTunnelDialog
+    }
+    EditTextDialog {
+        id: editTextDialog
     }
     CreateFirmwareDialog {
         id: createFirmwareDialog

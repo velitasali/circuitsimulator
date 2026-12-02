@@ -4847,6 +4847,17 @@ impl CircuitCanvas {
     }
 
     #[qslot]
+    fn shape_text(&self, uid: String) -> String {
+        self.inner.shape_text(&uid).unwrap_or_default()
+    }
+
+    #[qslot]
+    fn set_shape_text(&mut self, uid: String, text: String) {
+        let c = self.inner.set_shape_text(&uid, text);
+        self.apply(c);
+    }
+
+    #[qslot]
     fn rename_tunnel_group(&mut self, uid: String, name: String) {
         let c = self.inner.rename_tunnel_group(&uid, &name);
         self.apply(c);

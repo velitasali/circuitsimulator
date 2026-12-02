@@ -96,7 +96,7 @@ impl Svg {
             let clean = text::strip_tags(s);
             let max_width = clean
                 .split('\n')
-                .map(|line| text::text_width_styled(line, size, style.bold, mono))
+                .map(|line| text::text_width_for_style(line, size, style))
                 .fold(0.0_f64, f64::max);
             let num_lines = clean.split('\n').count().max(1);
             let cx = match align {

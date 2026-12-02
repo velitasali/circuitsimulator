@@ -1,16 +1,16 @@
 //! Records canvas `Draw` commands into a Vello scene.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use super::draw;
 use super::export::paint;
 use super::export::text;
 use super::{Align, Canvas, Color, Draw, ImageBuf, PaintCtx, Palette, Point, Rect, TextStyle};
-use skrifa::{FontRef, GlyphId, MetadataProvider, instance::LocationRef, instance::Size};
+use skrifa::{GlyphId, MetadataProvider, instance::LocationRef, instance::Size};
 use vello::kurbo::{
     Affine, Arc as KArc, BezPath, Circle, Ellipse, Rect as KRect, RoundedRect, Shape, Stroke,
 };
-use vello::peniko::{Blob, Fill, Font, Image, ImageFormat, ImageQuality, Mix};
+use vello::peniko::{Blob, Fill, Image, ImageFormat, ImageQuality, Mix};
 use vello::{Glyph, Scene};
 
 pub fn color_of(c: Color) -> vello::peniko::Color {
@@ -382,12 +382,35 @@ impl Draw for VelloDraw<'_> {
 
     fn text(&mut self, x: f64, y: f64, s: &str, size: f64, c: Color, align: Align) {
         let xf = self.xf();
-        draw_text(self.scene, xf, false, false, x, y, s, size, c, align);
+        draw_text(
+            self.scene,
+            xf,
+            TextStyle::default(),
+            x,
+            y,
+            s,
+            size,
+            c,
+            align,
+        );
     }
 
     fn text_bold(&mut self, x: f64, y: f64, s: &str, size: f64, c: Color, align: Align) {
         let xf = self.xf();
-        draw_text(self.scene, xf, true, false, x, y, s, size, c, align);
+        draw_text(
+            self.scene,
+            xf,
+            TextStyle {
+                bold: true,
+                ..TextStyle::default()
+            },
+            x,
+            y,
+            s,
+            size,
+            c,
+            align,
+        );
     }
 
     fn text_styled(
@@ -401,18 +424,7 @@ impl Draw for VelloDraw<'_> {
         style: TextStyle<'_>,
     ) {
         let xf = self.xf();
-        draw_text(
-            self.scene,
-            xf,
-            style.bold,
-            style.is_monospace(),
-            x,
-            y,
-            s,
-            size,
-            c,
-            align,
-        );
+        draw_text(self.scene, xf, style, x, y, s, size, c, align);
     }
 
     fn grid_dots(&mut self, scene: Rect, step: i32, c: Color) {
@@ -676,35 +688,11 @@ fn bez_lines(pts: &[[f64; 2]], close: bool) -> Option<BezPath> {
     Some(path)
 }
 
-fn font_bytes(bold: bool, mono: bool) -> &'static [u8] {
-    match (bold, mono) {
-        (false, false) => text::FONT_TTF,
-        (true, false) => text::FONT_BOLD_TTF,
-        (false, true) => text::FONT_MONO_TTF,
-        (true, true) => text::FONT_MONO_BOLD_TTF,
-    }
-}
-
-fn font_data(bold: bool, mono: bool) -> &'static Font {
-    static REGULAR: OnceLock<Font> = OnceLock::new();
-    static BOLD: OnceLock<Font> = OnceLock::new();
-    static MONO_REGULAR: OnceLock<Font> = OnceLock::new();
-    static MONO_BOLD: OnceLock<Font> = OnceLock::new();
-    let slot = match (bold, mono) {
-        (false, false) => &REGULAR,
-        (true, false) => &BOLD,
-        (false, true) => &MONO_REGULAR,
-        (true, true) => &MONO_BOLD,
-    };
-    slot.get_or_init(|| Font::new(Blob::new(Arc::new(font_bytes(bold, mono))), 0))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn draw_text(
     scene: &mut Scene,
     xf: Affine,
-    bold: bool,
-    mono: bool,
+    style: TextStyle<'_>,
     x: f64,
     y: f64,
     text: &str,
@@ -716,38 +704,63 @@ fn draw_text(
         return;
     }
     let clean = text::strip_tags(text);
-    let bytes = font_bytes(bold, mono);
-    let Ok(font_ref) = FontRef::new(bytes) else {
+    let primary = text::resolve_font(style.family, style.bold, style.fixed_width);
+    let fallback = text::bundled_font(style.bold, style.is_monospace());
+    let Some(font_ref) = primary.font_ref() else {
         return;
     };
     let px = size as f32;
-    let metrics = font_ref.metrics(Size::new(px), LocationRef::default());
     let glyph_metrics = font_ref.glyph_metrics(Size::new(px), LocationRef::default());
     let charmap = font_ref.charmap();
-    let ascent = if metrics.ascent.abs() > 0.01 {
-        metrics.ascent
+    let fallback_ref = fallback.font_ref();
+    let fallback_gm = fallback_ref
+        .as_ref()
+        .map(|f| f.glyph_metrics(Size::new(px), LocationRef::default()));
+    let fallback_cmap = fallback_ref.as_ref().map(|f| f.charmap());
+    let (ascent, line_height) = text::font_line_metrics(&font_ref, px);
+    let fixed_cell = if style.fixed_width && !primary.is_fixed_pitch() {
+        Some(text::fixed_cell_advance(&font_ref, px))
     } else {
-        px
+        None
     };
-    let line_height = (ascent - metrics.descent + metrics.leading).max(px);
+
+    let map_char = |ch: char| -> (GlyphId, f32, bool) {
+        if let Some(gid) = charmap.map(u32::from(ch))
+            && gid != GlyphId::NOTDEF
+        {
+            return (gid, glyph_metrics.advance_width(gid).unwrap_or(0.0), false);
+        }
+        if let (Some(fc), Some(fgm)) = (fallback_cmap.as_ref(), fallback_gm.as_ref())
+            && let Some(gid) = fc.map(u32::from(ch))
+            && gid != GlyphId::NOTDEF
+        {
+            return (gid, fgm.advance_width(gid).unwrap_or(0.0), true);
+        }
+        (
+            GlyphId::NOTDEF,
+            glyph_metrics.advance_width(GlyphId::NOTDEF).unwrap_or(0.0),
+            false,
+        )
+    };
+
     let [a, b, c_col, d_col, _, _] = xf.as_coeffs();
     let (sx, sy) = draw::upright_text_signs(a, b, c_col, d_col);
     let need_upright = sx != 1.0 || sy != 1.0;
     let lines: Vec<&str> = clean.split('\n').collect();
     let num_lines = lines.len();
     let mut max_width = 0.0f32;
-    let mut glyphs = Vec::new();
+    let mut primary_glyphs = Vec::new();
+    let mut fallback_glyphs = Vec::new();
     for (line_idx, line) in lines.into_iter().enumerate() {
         if line.is_empty() {
             continue;
         }
         let width = if align != Align::TopLeft || need_upright {
-            line.chars()
-                .map(|ch| {
-                    let gid = charmap.map(u32::from(ch)).unwrap_or(GlyphId::NOTDEF);
-                    glyph_metrics.advance_width(gid).unwrap_or(0.0)
-                })
-                .sum::<f32>()
+            if let Some(cell_w) = fixed_cell {
+                cell_w * (line.chars().count() as f32)
+            } else {
+                line.chars().map(|ch| map_char(ch).1).sum::<f32>()
+            }
         } else {
             0.0
         };
@@ -766,16 +779,25 @@ fn draw_text(
             Align::Right => (x as f32 - width, line_y + ascent),
         };
         for ch in line.chars() {
-            let gid = charmap.map(u32::from(ch)).unwrap_or(GlyphId::NOTDEF);
-            glyphs.push(Glyph {
+            let (gid, adv, use_fallback) = map_char(ch);
+            let (glyph_x, step) = match fixed_cell {
+                Some(cell_w) => (pen_x + (cell_w - adv) * 0.5, cell_w),
+                None => (pen_x, adv),
+            };
+            let g = Glyph {
                 id: gid.to_u32(),
-                x: pen_x,
+                x: glyph_x,
                 y: baseline,
-            });
-            pen_x += glyph_metrics.advance_width(gid).unwrap_or(0.0);
+            };
+            if use_fallback {
+                fallback_glyphs.push(g);
+            } else {
+                primary_glyphs.push(g);
+            }
+            pen_x += step;
         }
     }
-    if glyphs.is_empty() {
+    if primary_glyphs.is_empty() && fallback_glyphs.is_empty() {
         return;
     }
     let draw_xf = if need_upright {
@@ -797,10 +819,21 @@ fn draw_text(
     } else {
         xf
     };
-    scene
-        .draw_glyphs(font_data(bold, mono))
-        .transform(draw_xf)
-        .font_size(px)
-        .brush(color_of(c))
-        .draw(Fill::NonZero, glyphs.into_iter());
+    let brush = color_of(c);
+    if !primary_glyphs.is_empty() {
+        scene
+            .draw_glyphs(primary.vello_font())
+            .transform(draw_xf)
+            .font_size(px)
+            .brush(brush)
+            .draw(Fill::NonZero, primary_glyphs.into_iter());
+    }
+    if !fallback_glyphs.is_empty() {
+        scene
+            .draw_glyphs(fallback.vello_font())
+            .transform(draw_xf)
+            .font_size(px)
+            .brush(brush)
+            .draw(Fill::NonZero, fallback_glyphs.into_iter());
+    }
 }

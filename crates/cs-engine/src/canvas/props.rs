@@ -6,7 +6,7 @@ use crate::canvas::drag::Drag;
 use crate::canvas::events::{Change, CursorKind};
 use crate::canvas::scene::{Item, Part};
 use crate::canvas::{Canvas, LinkMode, Rect};
-use crate::components::ComponentChange;
+use crate::components::{ComponentChange, ShapeKind};
 use crate::{settings, subcircuit};
 
 fn item_monitor_names(it: &Item) -> Vec<String> {
@@ -140,6 +140,38 @@ impl Canvas {
             return Change::default();
         };
         self.set_prop_label_for(&uid, text)
+    }
+
+    pub fn shape_text(&self, uid: &str) -> Option<String> {
+        self.scene.item_by_id(uid).and_then(|it| match &it.kind {
+            Part::Shape(s) if s.shape_kind == ShapeKind::Text => Some(s.text.clone()),
+            _ => None,
+        })
+    }
+
+    pub fn set_shape_text(&mut self, uid: &str, text: String) -> Change {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let uid_s = uid.to_string();
+        let changed = self.scene.item_by_id(uid).is_some_and(|it| match &it.kind {
+            Part::Shape(s) if s.shape_kind == ShapeKind::Text => s.text != text,
+            _ => false,
+        });
+        if !changed {
+            return Change::default();
+        }
+        let mut c = self.apply_component_edit(ComponentChange::document(uid), |scene| {
+            if let Some(it) = scene.item_by_id_mut(&uid_s)
+                && let Part::Shape(s) = &mut it.kind
+                && s.shape_kind == ShapeKind::Text
+            {
+                s.text = text;
+                true
+            } else {
+                false
+            }
+        });
+        c.props = true;
+        c
     }
 
     pub fn set_prop_show_id_for(&mut self, uid: &str, show: bool) -> Change {

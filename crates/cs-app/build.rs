@@ -551,6 +551,7 @@ fn compile_resources() {
         "terminal.qml",
         "MemTablePanel.qml",
         "EditPinDialog.qml",
+        "EditTextDialog.qml",
         "GeneratePinsDialog.qml",
         "RenameTunnelDialog.qml",
         "CreateFirmwareDialog.qml",

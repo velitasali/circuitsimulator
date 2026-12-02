@@ -19,6 +19,7 @@ Rectangle {
 
     SystemPalette { id: appTheme }
     readonly property SystemPalette appTheme: appTheme
+    readonly property var systemFonts: Qt.fontFamilies()
 
     property string itemUid: ""
     property string currentTypeText: itemUid ? CircuitCanvas.propTypeTextFor(itemUid) : CircuitCanvas.propTypeText
@@ -319,6 +320,8 @@ Rectangle {
                         switch (kind) {
                             case "bool": (obj as PropBoolRow).row = newRow; break
                             case "enum": (obj as PropEnumRow).row = newRow; break
+                            case "font": (obj as PropFontRow).row = newRow; break
+                            case "textEdit": (obj as PropTextEditRow).row = newRow; break
                             case "num":
                             case "number":
                             case "double":
@@ -341,6 +344,8 @@ Rectangle {
                             switch (rowItem.row.kind) {
                                 case "bool": return root.boolDelegate
                                 case "enum": return root.enumDelegate
+                                case "font": return root.fontDelegate
+                                case "textEdit": return root.textEditDelegate
                                 case "num":
                                 case "number":
                                 case "double":
@@ -543,8 +548,153 @@ Rectangle {
         }
     }
 
+    component PropFontRow: RowLayout {
+        id: fontRow
+        property var row: null
+
+        function findFontIndex(list: var, family: string): int {
+            if (!list || !family) return -1
+            var exact = list.indexOf(family)
+            if (exact >= 0) return exact
+            var lower = family.toLowerCase()
+            for (var i = 0; i < list.length; i++) {
+                if (String(list[i]).toLowerCase() === lower) return i
+            }
+            return -1
+        }
+
+        readonly property var fontModel: {
+            var base = root.systemFonts || []
+            var cur = (fontRow.row && fontRow.row.text) ? String(fontRow.row.text) : ""
+            if (cur.length > 0 && findFontIndex(base, cur) < 0)
+                return [cur].concat(base)
+            return base
+        }
+
+        function syncFont(): void {
+            if (!fontRow.row || !fontBox) return
+            var cur = fontRow.row.text ? String(fontRow.row.text) : ""
+            var idx = findFontIndex(fontRow.fontModel, cur)
+            if (idx >= 0 && fontBox.currentIndex !== idx)
+                fontBox.currentIndex = idx
+        }
+
+        onRowChanged: fontRow.syncFont()
+        spacing: 8
+        enabled: fontRow.row ? fontRow.row.enabled : true
+        Layout.fillWidth: true
+        FieldLabel { text: fontRow.row ? fontRow.row.caption : "" }
+        AppComboBox {
+            id: fontBox
+            Layout.fillWidth: true
+            Layout.minimumWidth: root.compact ? 60 : 0
+            Layout.preferredWidth: root.compact ? 100 : 200
+            model: fontRow.fontModel
+            onModelChanged: fontRow.syncFont()
+            Component.onCompleted: fontRow.syncFont()
+            onActivated: function(index: int): void {
+                if (fontRow.row && index >= 0 && index < fontRow.fontModel.length) {
+                    var chosen = String(fontRow.fontModel[index])
+                    if (chosen !== fontRow.row.text) {
+                        if (root.itemUid.length > 0) {
+                            CircuitCanvas.setPropTextFor(root.itemUid, fontRow.row.name, chosen)
+                        } else {
+                            CircuitCanvas.setPropText(fontRow.row.name, chosen)
+                        }
+                    }
+                }
+            }
+        }
+        ShowValButton {
+            row: fontRow.row
+        }
+    }
+
+    component PropTextEditRow: ColumnLayout {
+        id: textEditRow
+        property var row: null
+
+        function commit(): void {
+            if (!textEditRow.row) return
+            var current = textEditRow.row.text || ""
+            if (textArea.text !== current) {
+                var targetUid = root.itemUid.length > 0 ? root.itemUid : root.activeUid
+                if (textEditRow.row.name === "Text" && targetUid.length > 0) {
+                    CircuitCanvas.setShapeText(targetUid, textArea.text)
+                } else if (root.itemUid.length > 0) {
+                    CircuitCanvas.setPropTextFor(root.itemUid, textEditRow.row.name, textArea.text)
+                } else {
+                    CircuitCanvas.setPropText(textEditRow.row.name, textArea.text)
+                }
+            }
+        }
+
+        onRowChanged: if (textEditRow.row && !textArea.activeFocus) textArea.text = textEditRow.row.text || ""
+        Component.onDestruction: textEditRow.commit()
+        spacing: 6
+        enabled: textEditRow.row ? textEditRow.row.enabled : true
+        Layout.fillWidth: true
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            FieldLabel {
+                text: textEditRow.row ? textEditRow.row.caption : ""
+                Layout.fillWidth: true
+            }
+            ShowValButton {
+                row: textEditRow.row
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: root.compact ? 68 : 84
+            radius: 8
+            color: textEditRow.enabled ? root.appTheme.base : root.appTheme.window
+            border.width: 1
+            border.color: textArea.activeFocus ? root.appTheme.highlight
+                        : (textEditRow.enabled ? root.appTheme.mid : root.appTheme.midlight)
+
+            Flickable {
+                id: propTextFlick
+                anchors.fill: parent
+                anchors.margins: 2
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                contentWidth: width
+                contentHeight: Math.max(height, textArea.implicitHeight)
+                ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
+
+                AppTextArea {
+                    id: textArea
+                    width: propTextFlick.width
+                    height: Math.max(propTextFlick.height, implicitHeight)
+                    text: textEditRow.row ? (textEditRow.row.text || "") : ""
+                    wrapMode: TextEdit.Wrap
+                    selectByMouse: true
+                    background: null
+                    padding: 6
+                    onActiveFocusChanged: {
+                        if (!activeFocus)
+                            textEditRow.commit()
+                    }
+                    Keys.onPressed: (ev) => {
+                        if ((ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter)
+                            && (ev.modifiers & (Qt.ControlModifier | Qt.MetaModifier))) {
+                            ev.accepted = true
+                            textEditRow.commit()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     readonly property Component boolDelegate: Component { PropBoolRow {} }
     readonly property Component enumDelegate: Component { PropEnumRow {} }
+    readonly property Component fontDelegate: Component { PropFontRow {} }
+    readonly property Component textEditDelegate: Component { PropTextEditRow {} }
     readonly property Component stringDelegate: Component { PropStrRow {} }
     readonly property Component numberDelegate: Component { PropNumRow {} }
 }

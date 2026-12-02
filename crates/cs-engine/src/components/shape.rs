@@ -12,7 +12,7 @@ use super::props::{
 use super::{CompPin, Component, ResizeAnchor, ResizeCorner, ResizeSpec, Stampable};
 use crate::canvas::ImageBuf;
 use crate::canvas::Rect;
-use crate::canvas::draw::{Align, Draw, PaintCtx, TextStyle, is_monospace_family, parse_hex};
+use crate::canvas::draw::{Align, Draw, PaintCtx, TextStyle, parse_hex};
 use crate::canvas::export::text as font_text;
 use crate::elements::Kind;
 use crate::matrix::CircMatrix;
@@ -125,6 +125,16 @@ pub fn bytes_to_hex(bytes: &[u8]) -> String {
     s
 }
 
+fn escape_circ1_text(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', "&#xa;")
+        .replace('"', "&#x22;")
+        .replace('=', "&#x3D;")
+        .replace('<', "&#x3C;")
+        .replace('>', "&#x3E;")
+}
+
 pub fn measure_text(text: &str, font_size: f64) -> (f64, f64) {
     measure_text_styled(text, font_size, "", false)
 }
@@ -135,18 +145,15 @@ pub fn measure_text_styled(
     font: &str,
     fixed_width: bool,
 ) -> (f64, f64) {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let num_lines = lines.len().max(1);
-    let line_height = font_size * 1.2;
-    let mono = fixed_width || is_monospace_family(font);
-    let mut max_w = 0.0f64;
-    for line in lines {
-        let w = font_text::text_width_styled(line, font_size, false, mono);
-        if w > max_w {
-            max_w = w;
-        }
-    }
-    (max_w.max(font_size * 2.0), (num_lines as f64) * line_height)
+    font_text::measure_text_block(
+        text,
+        font_size,
+        TextStyle {
+            family: font,
+            bold: false,
+            fixed_width,
+        },
+    )
 }
 
 /// Schematic shape annotation (Rectangle, Ellipse, Line, Text, Image).
@@ -197,7 +204,7 @@ impl Shape {
                 shape_kind: ShapeKind::Text,
                 width: 64.0,
                 height: 32.0,
-                text: "... TEXT ...".into(),
+                text: "Text".into(),
                 color: "#ffffdc".into(),
                 font: "SansSerif".into(),
                 font_color: "#000000".into(),
@@ -308,7 +315,7 @@ impl Shape {
     }
 
     fn get_text(&self) -> PropValue {
-        PropValue::String(self.text.clone())
+        PropValue::String(escape_circ1_text(&self.text))
     }
     fn set_text(&mut self, v: PropValue) -> Result<(), PropError> {
         self.text = expect_string("Text", v)?;
@@ -496,15 +503,7 @@ impl Shape {
                 attrs.push((PROP_FONT_COLOR, self.font_color.clone()));
                 attrs.push((PROP_FONT_SIZE, self.font_size.to_string()));
                 attrs.push((PROP_FIXED_WIDTH, self.fixed_w.to_string()));
-                attrs.push((
-                    PROP_TEXT,
-                    self.text
-                        .replace('\n', "&#xa;")
-                        .replace('"', "&#x22;")
-                        .replace('=', "&#x3D;")
-                        .replace('<', "&#x3C;")
-                        .replace('>', "&#x3E;"),
-                ));
+                attrs.push((PROP_TEXT, escape_circ1_text(&self.text)));
             }
             ShapeKind::Image => {
                 attrs.push((PROP_H_SIZE, self.width.to_string()));
@@ -702,6 +701,7 @@ impl Component for Shape {
                 {
                     "color"
                 }
+                super::props::PropKind::String if def.id == PROP_FONT => "font",
                 super::props::PropKind::String if def.id == PROP_TEXT => "textEdit",
                 super::props::PropKind::String => "string",
                 super::props::PropKind::Enum { .. } => "enum",
@@ -787,14 +787,7 @@ impl Component for Shape {
             "fontcolor" => Some(self.font_color.clone()),
             "fontsize" => Some(self.font_size.to_string()),
             "fixedwidth" => Some(self.fixed_w.to_string()),
-            "text" => Some(
-                self.text
-                    .replace('\n', "&#xa;")
-                    .replace('"', "&#x22;")
-                    .replace('=', "&#x3D;")
-                    .replace('<', "&#x3C;")
-                    .replace('>', "&#x3E;"),
-            ),
+            "text" => Some(self.text.clone()),
             "embeedbck" | "embedbck" | "embeedbackground" | "embedbackground" => {
                 Some(self.embed_bck.to_string())
             }
@@ -880,6 +873,8 @@ impl Component for Shape {
             }
             "text" => {
                 self.text = text
+                    .replace("\r\n", "\n")
+                    .replace('\r', "\n")
                     .replace("&#xa;", "\n")
                     .replace("&#x22;", "\"")
                     .replace("&#x3D;", "=")
@@ -1164,7 +1159,16 @@ mod tests {
         assert_eq!(text_shape.get_prop_text("FontColor").unwrap(), "#000000");
         assert_eq!(text_shape.get_prop_text("FontSize").unwrap(), "10");
         assert_eq!(text_shape.get_prop_text("Fixed_Width").unwrap(), "false");
-        assert_eq!(text_shape.text, "... TEXT ...");
+        assert_eq!(text_shape.text, "Text");
+        assert_eq!(text_shape.get_prop_text("Text").unwrap(), "Text");
+
+        // Font row kind should be "font" and Text row kind "textEdit"
+        let rows = text_shape.prop_rows();
+        assert!(rows.iter().any(|r| r.name == PROP_FONT && r.kind == "font"));
+        assert!(
+            rows.iter()
+                .any(|r| r.name == PROP_TEXT && r.kind == "textEdit")
+        );
     }
 
     #[test]
@@ -1327,5 +1331,71 @@ mod tests {
             svg.contains("font-family=\"Courier New, monospace\""),
             "SVG should emit Courier New monospace family: {svg}"
         );
+    }
+
+    #[test]
+    fn text_shape_system_font_and_edit_roundtrip() {
+        use crate::canvas::Canvas;
+        use crate::canvas::export::text as font_text;
+
+        // Canvas::shape_text / set_shape_text preserves multiline and special chars without escaping
+        let mut canvas = Canvas::new();
+        let id = canvas.scene_mut().add_shape("Text", 0.0, 0.0);
+        assert_eq!(canvas.shape_text(&id).as_deref(), Some("Text"));
+
+        let multiline = "V = 5V\nI = \"10mA\" <max>";
+        let ch = canvas.set_shape_text(&id, multiline.into());
+        assert!(ch.items);
+        assert!(ch.props);
+        assert_eq!(canvas.shape_text(&id).as_deref(), Some(multiline));
+        assert_eq!(
+            canvas
+                .scene()
+                .item_by_id(&id)
+                .unwrap()
+                .prop_text("Text")
+                .as_deref(),
+            Some(multiline)
+        );
+
+        // Save/load roundtrip preserves multiline & special characters
+        let saved = canvas.to_circ1();
+        let mut reloaded = Canvas::new();
+        reloaded.load_circ1(&saved, None).unwrap();
+        assert_eq!(reloaded.shape_text(&id).as_deref(), Some(multiline));
+
+        // Unknown font gracefully falls back without panicking
+        let fallback_font = font_text::resolve_font("NonExistentFontFamilyXYZ123", false, false);
+        assert!(fallback_font.font_ref().is_some());
+
+        // If a known OS font is installed (e.g. Arial / Times New Roman / Courier New / DejaVu Sans),
+        // verify it resolves to a real system font whose metrics differ from bundled Ubuntu.
+        let candidates = [
+            "Times New Roman",
+            "Courier New",
+            "Arial",
+            "Georgia",
+            "DejaVu Sans",
+            "Liberation Sans",
+            "Helvetica",
+        ];
+        if let Some(sys_font) = candidates
+            .iter()
+            .copied()
+            .find(|f| font_text::has_system_font(f))
+        {
+            let resolved = font_text::resolve_font(sys_font, false, false);
+            assert!(resolved.font_ref().is_some());
+            // Bytes should not be the bundled Ubuntu font
+            assert_ne!(resolved.vello_font().data.data(), font_text::FONT_TTF);
+
+            // Fixed width on an explicit proportional font still produces uniform character width
+            let (wi, _) = measure_text_styled("iiiiiiiiii", 12.0, sys_font, true);
+            let (ww, _) = measure_text_styled("WWWWWWWWWW", 12.0, sys_font, true);
+            assert!(
+                (wi - ww).abs() < 1e-3,
+                "fixed-width on {sys_font} should measure i and W identically ({wi} vs {ww})"
+            );
+        }
     }
 }

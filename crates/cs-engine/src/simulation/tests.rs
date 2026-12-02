@@ -148,6 +148,96 @@ fn floating_charged_capacitor_discharges() {
 }
 
 #[test]
+fn floating_stiff_capacitor_led_keeps_reference_and_kcl_currents() {
+    // Reproduces fix_me.circ1: 10 mF / 1 µΩ cap charged to 5 V discharging
+    // into 100 Ω in parallel with 100 Ω + Yellow LED (2.4 V, 0.6 Ω), no ground.
+    let mut c = Circuit::new();
+    c.dt = 1e-6;
+    c.add_comp(Comp::capacitor_with_esr("C1", 10e-3, 1e-6))
+        .add_resistor("R1", 100.0)
+        .add_resistor("R2", 100.0)
+        .add_led("LED");
+    assert!(c.configure_led("LED", 2.4, 0.03, 0.6, false));
+    for comp in c.components_mut() {
+        if let Kind::Capacitor { volt, .. } = &mut comp.kind {
+            *volt = 5.0;
+        }
+    }
+    c.connect("C1-lPin", "R1-lPin")
+        .connect("C1-lPin", "R2-lPin")
+        .connect("R1-rPin", "LED-lPin")
+        .connect("LED-rPin", "C1-rPin")
+        .connect("R2-rPin", "C1-rPin");
+
+    c.solve().unwrap();
+    for step in 0..20 {
+        c.step().unwrap();
+        let vl = c.pin_voltage("C1-lPin").unwrap();
+        let vr = c.pin_voltage("C1-rPin").unwrap();
+        let va = c.pin_voltage("LED-lPin").unwrap();
+        assert!(
+            vl.abs() < 6.0 && vr.abs() < 6.0 && va.abs() < 6.0,
+            "step {step}: floating common-mode voltage drifted: vl={vl}, vr={vr}, va={va}"
+        );
+        // KCL at Node-1 after update_reactive(): capacitor current leaving lPin
+        // must match the sum of currents entering R1 and R2 (~75.8 mA).
+        let i_cap = c.current_out_of_pin("C1-lPin").unwrap();
+        let i_r1 = c.current_out_of_pin("R1-lPin").unwrap();
+        let i_r2 = c.current_out_of_pin("R2-lPin").unwrap();
+        assert!(
+            (i_cap + i_r1 + i_r2).abs() < 1e-6,
+            "step {step}: KCL mismatch: i_cap={i_cap}, i_r1={i_r1}, i_r2={i_r2}"
+        );
+        assert!(
+            (i_cap - 0.0758).abs() < 1e-3,
+            "step {step}: expected ~75.8 mA out of C1-lPin, got {i_cap}"
+        );
+    }
+
+    // Discharge past the 2.4 V LED knee (600 ms) without common-mode drift.
+    c.run_ps(600_000_000_000).unwrap();
+    let vl = c.pin_voltage("C1-lPin").unwrap();
+    let vr = c.pin_voltage("C1-rPin").unwrap();
+    assert!(
+        vl.abs() < 6.0 && vr.abs() < 6.0,
+        "post-knee common-mode drift: vl={vl}, vr={vr}"
+    );
+    let v_cap = vl - vr;
+    assert!(
+        v_cap > 2.0 && v_cap < 2.4,
+        "capacitor should discharge below 2.4 V knee, got {v_cap}"
+    );
+    let i_cap = c.current_out_of_pin("C1-lPin").unwrap();
+    let i_r2 = c.current_out_of_pin("R2-lPin").unwrap();
+    assert!(
+        (i_cap + i_r2).abs() < 1e-6,
+        "post-knee KCL mismatch: i_cap={i_cap}, i_r2={i_r2}"
+    );
+}
+
+#[test]
+fn inductor_pin_current_matches_series_resistor_during_transient() {
+    let mut c = Circuit::new();
+    c.dt = 1e-6;
+    c.add_fixed_volt("V1", 10.0)
+        .add_resistor("R1", 100.0)
+        .add_comp(Comp::inductor_with_resistance("L1", 10e-3, 1.0))
+        .add_ground("GND")
+        .connect("V1-outnod", "R1-lPin")
+        .connect("R1-rPin", "L1-lPin")
+        .connect("L1-rPin", "GND-Gnd");
+
+    c.solve().unwrap();
+    c.step_n(50).unwrap();
+    let i_res = c.current_out_of_pin("R1-rPin").unwrap();
+    let i_ind = -c.current_out_of_pin("L1-lPin").unwrap();
+    assert!(
+        (i_res - i_ind).abs() < 1e-6,
+        "mid-transient KCL mismatch: i_res={i_res}, i_ind={i_ind}"
+    );
+}
+
+#[test]
 fn two_islands_led_knee_does_not_stall() {
     // capacitor.circ1: a floating RC on the left, and on the right a 1 mF
     // capacitor precharged to 5 V feeding a 100 Ω resistor and a 3.5 V LED.

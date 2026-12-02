@@ -2,6 +2,7 @@
 
 use super::component::stamp_two_terminal;
 use super::drawable::{BulbState, Drawable, indicator_bulb_visual_rect, paint_indicator_bulb};
+use super::led::led_die_ratio;
 use super::props::{PropDef, PropError, PropValue, expect_bool, expect_float};
 use super::{CompPin, Component, Stampable};
 use crate::canvas::PinGeom;
@@ -305,9 +306,19 @@ impl Drawable for RgbLed {
             let is_warning = overload.is_some_and(|st| st.warning);
             let is_crashed = overload.is_some_and(|st| st.crashed);
 
-            let ir_cur = ctx.pin_current(PIN_RGB_R).unwrap_or(0.0).max(0.0);
-            let ig_cur = ctx.pin_current(PIN_RGB_G).unwrap_or(0.0).max(0.0);
-            let ib_cur = ctx.pin_current(PIN_RGB_B).unwrap_or(0.0).max(0.0);
+            let sign = if self.common_anode { 1.0 } else { -1.0 };
+            let ir_cur = ctx
+                .canvas
+                .led_die_current(ctx.item_id, 0)
+                .or_else(|| ctx.pin_current(PIN_RGB_R).map(|i| (sign * i).max(0.0)));
+            let ig_cur = ctx
+                .canvas
+                .led_die_current(ctx.item_id, 1)
+                .or_else(|| ctx.pin_current(PIN_RGB_G).map(|i| (sign * i).max(0.0)));
+            let ib_cur = ctx
+                .canvas
+                .led_die_current(ctx.item_id, 2)
+                .or_else(|| ctx.pin_current(PIN_RGB_B).map(|i| (sign * i).max(0.0)));
 
             let vc = ctx.pin_voltage(PIN_RGB_C).unwrap_or(0.0);
             let vr = ctx.pin_voltage(PIN_RGB_R).unwrap_or(0.0);
@@ -320,39 +331,29 @@ impl Drawable for RgbLed {
                 ((vr - vc).max(0.0), (vg - vc).max(0.0), (vb - vc).max(0.0))
             };
 
-            let ir = ir_cur / self.i_max_r.max(0.001);
-            let ig = ig_cur / self.i_max_g.max(0.001);
-            let ib = ib_cur / self.i_max_b.max(0.001);
+            let fr = led_die_ratio(
+                ir_cur,
+                v_diff_r,
+                self.v_th_r,
+                self.r_res_r,
+                self.i_max_r.max(0.001),
+            );
+            let fg = led_die_ratio(
+                ig_cur,
+                v_diff_g,
+                self.v_th_g,
+                self.r_res_g,
+                self.i_max_g.max(0.001),
+            );
+            let fb = led_die_ratio(
+                ib_cur,
+                v_diff_b,
+                self.v_th_b,
+                self.r_res_b,
+                self.i_max_b.max(0.001),
+            );
 
-            let fr = if ir > 0.0 {
-                ir
-            } else if v_diff_r > self.v_th_r * 0.95 {
-                ((v_diff_r - self.v_th_r).max(0.0)
-                    / (self.r_res_r.max(0.1) * self.i_max_r.max(0.001)))
-                .clamp(0.05, 1.0)
-            } else {
-                0.0
-            };
-            let fg = if ig > 0.0 {
-                ig
-            } else if v_diff_g > self.v_th_g * 0.95 {
-                ((v_diff_g - self.v_th_g).max(0.0)
-                    / (self.r_res_g.max(0.1) * self.i_max_g.max(0.001)))
-                .clamp(0.05, 1.0)
-            } else {
-                0.0
-            };
-            let fb = if ib > 0.0 {
-                ib
-            } else if v_diff_b > self.v_th_b * 0.95 {
-                ((v_diff_b - self.v_th_b).max(0.0)
-                    / (self.r_res_b.max(0.1) * self.i_max_b.max(0.001)))
-                .clamp(0.05, 1.0)
-            } else {
-                0.0
-            };
-
-            let lit = is_warning || fr > 0.005 || fg > 0.005 || fb > 0.005;
+            let lit = is_warning || fr > 0.001 || fg > 0.001 || fb > 0.001;
             let final_r = if is_warning {
                 255
             } else {
@@ -369,7 +370,7 @@ impl Drawable for RgbLed {
                 (fb.clamp(0.0, 1.0) * 255.0).round() as u8
             };
 
-            let intensity = (fr.max(fg).max(fb)).clamp(0.15, 1.5);
+            let intensity = fr.max(fg).max(fb).sqrt().clamp(0.0, 1.5);
             (
                 BulbState {
                     is_lit: lit && !is_crashed,

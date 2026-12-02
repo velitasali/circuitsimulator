@@ -3700,7 +3700,7 @@ fn led_matrix_sub_logic_threshold_change_marks_dirty() {
     let v_id = c.scene.add_fixed_volt(0.0, 0.0, 0.0);
     let mat_id = c.scene.add_led_matrix(120.0, 0.0);
     let gnd_id = c.scene.add_ground(120.0, 120.0);
-    // Row 0 -> first row pin, Col 0 -> first col pin. Default Yellow threshold = 2.4 V (paint > 1.92 V).
+    // Row 0 -> first row pin, Col 0 -> first col pin. Default Yellow threshold = 2.4 V.
     let p_out = c.scene.item_by_id(&v_id).unwrap().pins()[0].id.clone();
     let mat_pins = c.scene.item_by_id(&mat_id).unwrap().pins();
     let p_r0 = mat_pins[0].id.clone();
@@ -3716,9 +3716,9 @@ fn led_matrix_sub_logic_threshold_change_marks_dirty() {
     let _ = c.power_on();
     let _ = c.take_dirty();
 
-    // Raise voltage to 2.2 V: below PIN_LOGIC_HIGH_V (2.5 V) so pin logic state
-    // does not change, but above LedMatrix paint threshold (2.4 * 0.8 = 1.92 V).
-    let _ = c.set_prop_text_for(&v_id, "Voltage".into(), "2.2 V".into());
+    // Raise voltage to 2.45 V: below PIN_LOGIC_HIGH_V (2.5 V) so pin logic state
+    // does not change, but above the 2.4 V LED threshold so current conducts.
+    let _ = c.set_prop_text_for(&v_id, "Voltage".into(), "2.45 V".into());
     let dirty = c.take_dirty();
     assert!(
         dirty.full || dirty.items.contains(&mat_id),

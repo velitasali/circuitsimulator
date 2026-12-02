@@ -92,29 +92,35 @@ impl Circuit {
                     capacitance,
                     resistance,
                     volt,
+                    current,
                 }
                 | Kind::ElCapacitor {
                     capacitance,
                     resistance,
                     volt,
+                    current,
                 }
                 | Kind::VarCapacitor {
                     capacitance,
                     resistance,
                     volt,
+                    current,
                 } => {
                     let (Some(n0), Some(n1)) = (cache.left, cache.right) else {
+                        *current = 0.0;
                         continue;
                     };
                     if n0 >= nodes.len() || n1 >= nodes.len() || *capacitance <= 0.0 {
+                        *current = 0.0;
                         continue;
                     }
                     let v_term = nodes[n0].volt - nodes[n1].volt;
+                    let g = elements::capacitor_companion_g(*capacitance, *resistance, dt);
+                    let i = g * (v_term - *volt);
+                    *current = i;
                     let new_volt = if *resistance <= 0.0 {
                         v_term
                     } else {
-                        let g = elements::capacitor_companion_g(*capacitance, *resistance, dt);
-                        let i = g * (v_term - *volt);
                         *volt + (dt / *capacitance) * i
                     };
                     if (*volt - new_volt).abs() > 1e-6 {
@@ -217,6 +223,7 @@ impl Circuit {
                 _ => {}
             }
         }
+        self.reactive_updated = true;
         changed
     }
 }

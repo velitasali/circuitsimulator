@@ -130,16 +130,19 @@ impl Comp {
                 capacitance,
                 resistance,
                 volt,
+                ..
             }
             | Kind::ElCapacitor {
                 capacitance,
                 resistance,
                 volt,
+                ..
             }
             | Kind::VarCapacitor {
                 capacitance,
                 resistance,
                 volt,
+                ..
             } => {
                 let g = capacitor_companion_g(*capacitance, *resistance, dt);
                 if g > 0.0 {
@@ -442,11 +445,13 @@ impl Comp {
                 capacitance,
                 resistance,
                 volt,
+                ..
             }
             | Kind::ElCapacitor {
                 capacitance,
                 resistance,
                 volt,
+                ..
             } => {
                 let g = capacitor_companion_g(*capacitance, *resistance, dt);
                 if g > 0.0 {
@@ -1699,6 +1704,7 @@ impl Comp {
                 capacitance,
                 resistance,
                 volt,
+                ..
             } => {
                 let g = capacitor_companion_g(*capacitance, *resistance, dt);
                 if g > 0.0 {

@@ -61,6 +61,9 @@ pub struct Circuit {
     pub ps_per_sec: u64,
     pub last_motor_ps: u64,
     nodes_dirty: bool,
+    /// True after `update_reactive()` advances companion states for the next
+    /// step while `nodes` still hold the solved voltages of the current step.
+    reactive_updated: bool,
     digital_updates_buf: Vec<(usize, GateUpdate, usize)>,
     has_instruments_cached: bool,
     has_digital_cached: bool,
@@ -130,6 +133,7 @@ impl Default for Circuit {
             ps_per_sec: 1_000_000_000_000,
             last_motor_ps: 1,
             nodes_dirty: true,
+            reactive_updated: false,
             digital_updates_buf: Vec::new(),
             has_instruments_cached: true,
             has_digital_cached: true,

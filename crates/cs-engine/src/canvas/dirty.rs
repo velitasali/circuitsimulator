@@ -732,24 +732,30 @@ pub fn analog_visual_bucket_for_part(
     }
     match part {
         Part::Led(p) => {
-            let current = pin_i(circuit, item_id, crate::elements::pins::PIN_LEFT).max(0.0);
-            let max_i = p.max_current.max(0.001);
-            let mut ratio = current / max_i;
-            // Paint can light from Vf even when pin current is ~0; the
-            // current-only bucket missed that until a full raster (scroll).
-            if ratio <= 0.001 {
-                let va = pin_v(circuit, item_id, crate::elements::pins::PIN_LEFT);
-                let vc = if p.grounded {
-                    0.0
-                } else {
-                    pin_v(circuit, item_id, crate::elements::pins::PIN_RIGHT)
-                };
-                let v_diff = (va - vc).max(0.0);
-                if v_diff > p.threshold * 0.95 {
-                    ratio = ((v_diff - p.threshold).max(0.0) / (p.resistance.max(0.1) * max_i))
-                        .clamp(0.05, 1.5);
-                }
-            }
+            let die_cur = circuit
+                .comp(item_id)
+                .and_then(|c| match &c.kind {
+                    Kind::Led { state } => Some(state.current.max(0.0)),
+                    _ => None,
+                })
+                .or_else(|| {
+                    super::with_pin_id(item_id, pins::PIN_LEFT, |pid| {
+                        circuit.current_out_of_pin(pid).map(|i| (-i).max(0.0))
+                    })
+                });
+            let va = pin_v(circuit, item_id, pins::PIN_LEFT);
+            let vc = if p.grounded {
+                0.0
+            } else {
+                pin_v(circuit, item_id, pins::PIN_RIGHT)
+            };
+            let ratio = components::led_die_ratio(
+                die_cur,
+                (va - vc).max(0.0),
+                p.threshold,
+                p.resistance,
+                p.max_current.max(0.001),
+            );
             Some(glow_bucket(ratio))
         }
         Part::LedBar(p) => {
@@ -776,7 +782,7 @@ pub fn analog_visual_bucket_for_part(
                     .and_then(|ls| ls.get(i).map(|l| l.current))
                     .or_else(|| {
                         super::with_pin_id_idx(item_id, pins::PIN_LEFT, i, |pid| {
-                            circuit.current_out_of_pin(pid)
+                            circuit.current_out_of_pin(pid).map(|cur| (-cur).max(0.0))
                         })
                     });
                 let ratio = components::led_die_ratio(

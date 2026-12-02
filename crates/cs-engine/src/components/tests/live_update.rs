@@ -165,6 +165,7 @@ fn capacitor_voltage_survives_a_capacitance_edit() {
             capacitance,
             resistance,
             volt,
+            ..
         } => {
             assert!((*capacitance - 1e-6).abs() < 1e-12);
             assert!((*resistance - 25.0).abs() < 1e-12);

@@ -445,10 +445,15 @@ pub(super) fn items_json(canvas: &Canvas) -> Value {
             "frequency": it.frequency(),
             "impedance": it.impedance(),
             "ledIntensity": if matches!(&it.kind, Part::Led(_)) && canvas.sim_running() {
-                let current = canvas.item_pin_current(&it.id, cs_engine::PIN_LEFT).unwrap_or(0.0).max(0.0);
+                let current = canvas
+                    .led_die_current(&it.id, 0)
+                    .unwrap_or_else(|| {
+                        (-canvas.item_pin_current(&it.id, cs_engine::PIN_LEFT).unwrap_or(0.0))
+                            .max(0.0)
+                    });
                 let max_i = it.max_current().max(0.001);
                 let ratio = (current / max_i).max(0.0);
-                if ratio > 0.0 { ratio.sqrt().min(1.5) } else { 0.0 }
+                if ratio > 0.001 { ratio.sqrt().min(1.5) } else { 0.0 }
             } else {
                 0.0
             },

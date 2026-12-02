@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::matrix::CircMatrix;
+
 const MAX_NODE_ADMIT: usize = 8;
 
 #[derive(Clone, Debug)]
@@ -10,7 +12,7 @@ pub struct ENode {
     pub id: String,
     pub num: usize,
     pub volt: f64,
-    total_admit: f64,
+    gnd_admit: f64,
     total_curr: f64,
     admit_entries: [(usize, f64); MAX_NODE_ADMIT],
     admit_count: usize,
@@ -24,7 +26,7 @@ impl ENode {
             id,
             num,
             volt: 0.0,
-            total_admit: 0.0,
+            gnd_admit: 0.0,
             total_curr: 0.0,
             admit_entries: [(0, 0.0); MAX_NODE_ADMIT],
             admit_count: 0,
@@ -35,7 +37,6 @@ impl ENode {
 
     #[inline]
     pub fn add_admit(&mut self, other: Option<usize>, g: f64) {
-        self.total_admit += g;
         if let Some(n) = other {
             for i in 0..self.admit_count {
                 if self.admit_entries[i].0 == n {
@@ -53,6 +54,8 @@ impl ENode {
             } else {
                 self.extra_admit.push((n, g));
             }
+        } else {
+            self.gnd_admit += g;
         }
     }
 
@@ -65,14 +68,21 @@ impl ENode {
     #[cfg(test)]
     #[inline]
     pub(crate) fn has_stamp(&self) -> bool {
-        self.total_admit.abs() > 1e-18 || self.total_curr.abs() > 1e-18
+        let mut diag = self.gnd_admit;
+        for i in 0..self.admit_count {
+            diag += self.admit_entries[i].1;
+        }
+        for &(_, g) in &self.extra_admit {
+            diag += g;
+        }
+        diag.abs() > 1e-18 || self.total_curr.abs() > 1e-18
     }
 
     #[inline]
     pub fn clear_stamps(&mut self) {
         // `volt` is the last solution. Stamp accumulators are the only
         // quantities that belong to one Newton pass.
-        self.total_admit = 0.0;
+        self.gnd_admit = 0.0;
         self.total_curr = 0.0;
         self.admit_count = 0;
         if !self.extra_admit.is_empty() {
@@ -92,15 +102,21 @@ impl ENode {
     }
 
     #[inline]
-    pub fn stamp_into(&self, matrix: &mut crate::matrix::CircMatrix) {
-        matrix.stamp_diagonal(self.num, self.total_admit);
+    pub fn stamp_into(&self, matrix: &mut CircMatrix) {
+        // Compute diagonal from the same grouped off-diagonal values stamped
+        // into the matrix so floating nodes keep exact zero row sums instead
+        // of accumulating ±1 ULP phantom ground conductance from stamp order.
+        let mut diag = self.gnd_admit;
         for i in 0..self.admit_count {
             let (other, g) = self.admit_entries[i];
+            diag += g;
             matrix.stamp_matrix(self.num, other, -g);
         }
         for &(other, g) in &self.extra_admit {
+            diag += g;
             matrix.stamp_matrix(self.num, other, -g);
         }
+        matrix.stamp_diagonal(self.num, diag);
         matrix.stamp_coef(self.num, self.total_curr);
     }
 }

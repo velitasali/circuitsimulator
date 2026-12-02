@@ -46,6 +46,7 @@ impl Circuit {
                 node.volt = v;
             }
             self.nodes_dirty = true;
+            self.reactive_updated = false;
             if !ok {
                 return Err(Error::Singular);
             }
@@ -338,12 +339,16 @@ impl Circuit {
             let Some(suffix) = split_comp_pin_suffix(&c.id, pin) else {
                 continue;
             };
-            if let Some(i) =
-                c.kind
-                    .current_out_of_pin(&c.id, pin, suffix, cache, &self.nodes, self.dt, |p| {
-                        self.pin_voltage(p)
-                    })
-            {
+            if let Some(i) = c.kind.current_out_of_pin(
+                &c.id,
+                pin,
+                suffix,
+                cache,
+                &self.nodes,
+                self.dt,
+                self.reactive_updated,
+                |p| self.pin_voltage(p),
+            ) {
                 return Some(i);
             }
         }

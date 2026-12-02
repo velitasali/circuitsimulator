@@ -92,10 +92,22 @@ pub fn paint_indicator_bulb(
             Color::rgb(255, 180, 0).fade(0.75 * alpha_mod),
         );
     } else if state.is_lit {
-        let halo_scale = state.intensity.clamp(0.2, 1.0);
+        let halo_scale = state.intensity.clamp(0.0, 1.0);
 
-        // 1. Lower z-index: Lit bulb disk base underneath
-        d.fill_circle(cx, cy, radius, color);
+        // 1. Lower z-index: Lit bulb disk base underneath, cross-fading from unlit when dim
+        if halo_scale < 1.0 {
+            d.fill_circle(cx, cy, radius, ctx.pal.body.fade(0.55));
+            if halo_scale < 0.5 {
+                d.stroke_circle(
+                    cx,
+                    cy,
+                    radius,
+                    ctx.pal.border.fade(1.0 - 2.0 * halo_scale),
+                    COMPONENT_BORDER_WIDTH,
+                );
+            }
+        }
+        d.fill_circle(cx, cy, radius, color.fade(halo_scale));
 
         // 2. Higher z-index: Glow halo drawn on top of the disk
         d.fill_circle(cx, cy, radius * 2.25, color.fade(0.12 * halo_scale));

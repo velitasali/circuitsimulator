@@ -268,7 +268,7 @@ pub fn led_fore_color(color_name: &str) -> Color {
 }
 
 /// Forward current ratio `I / max_current` for a single LED die, with a
-/// voltage-drop fallback when the solver has not reported a die current.
+/// voltage-drop fallback only when the solver has not reported a die current.
 pub fn led_die_ratio(
     die_current: Option<f64>,
     v_diff: f64,
@@ -277,14 +277,12 @@ pub fn led_die_ratio(
     max_current: f64,
 ) -> f64 {
     let max_i = max_current.max(1e-6);
-    let current = die_current.unwrap_or(0.0).max(0.0);
-    let ratio = current / max_i;
-    if ratio > 0.001 {
-        ratio
-    } else if v_diff > threshold * 0.8 {
-        ((v_diff - threshold).max(0.0) / (resistance.max(0.1) * max_i)).clamp(0.05, 1.5)
-    } else {
-        0.0
+    match die_current {
+        Some(i) => i.max(0.0) / max_i,
+        None if v_diff > threshold => {
+            ((v_diff - threshold) / (resistance.max(0.1) * max_i)).clamp(0.0, 1.5)
+        }
+        None => 0.0,
     }
 }
 
@@ -321,9 +319,13 @@ impl Drawable for Led {
             let is_warning = overload.is_some_and(|st| st.warning);
             let is_crashed = overload.is_some_and(|st| st.crashed);
 
-            let current = ctx.pin_current(PIN_LEFT).unwrap_or(0.0).max(0.0);
+            // Forward current enters PIN_LEFT (anode), so `current_out_of_pin` is
+            // negative when conducting; prefer the solver's `LedState.current`.
+            let die_current = ctx
+                .canvas
+                .led_die_current(ctx.item_id, 0)
+                .or_else(|| ctx.pin_current(PIN_LEFT).map(|i| (-i).max(0.0)));
             let max_i = self.max_current.max(0.001);
-            let ratio = (current / max_i).max(0.0);
             let v_anode = ctx.pin_voltage(PIN_LEFT);
             let v_cathode = if self.grounded {
                 Some(0.0)
@@ -335,21 +337,14 @@ impl Drawable for Led {
                 _ => 0.0,
             };
 
-            let effective_ratio = if ratio > 0.001 {
-                ratio
-            } else if v_diff > self.threshold * 0.95 {
-                ((v_diff - self.threshold).max(0.0) / (self.resistance.max(0.1) * max_i))
-                    .clamp(0.05, 1.5)
-            } else {
-                0.0
-            };
-
-            let is_lit = is_warning || effective_ratio > 0.001 || current > 1e-5;
+            let effective_ratio =
+                led_die_ratio(die_current, v_diff, self.threshold, self.resistance, max_i);
+            let is_lit = is_warning || effective_ratio > 0.001;
 
             let intensity = if is_warning {
                 1.5
-            } else if effective_ratio > 0.0 {
-                effective_ratio.sqrt().clamp(0.15, 1.5)
+            } else if is_lit {
+                effective_ratio.sqrt().clamp(0.0, 1.5)
             } else {
                 0.0
             };
@@ -398,5 +393,90 @@ mod tests {
         assert!(change.structural);
         assert_eq!(led.pin_geoms().len(), 1);
         assert_eq!(led.pin_geoms()[0].suffix, "-lPin");
+    }
+
+    #[test]
+    fn die_ratio_respects_zero_solver_current_at_threshold() {
+        // Solver reports 0 A while a discharged capacitor rests at V_th = 2.4 V:
+        // LED must turn off instead of clamping ON via the voltage fallback.
+        assert_eq!(led_die_ratio(Some(0.0), 2.4, 2.4, 0.6, 0.03), 0.0);
+        assert_eq!(led_die_ratio(Some(1e-6), 2.4, 2.4, 0.6, 0.03), 1e-6 / 0.03);
+        // Without a solver (`None`), forward voltage above threshold still lights.
+        assert!(led_die_ratio(None, 5.0, 2.4, 0.6, 0.03) > 1.0);
+        assert_eq!(led_die_ratio(None, 2.4, 2.4, 0.6, 0.03), 0.0);
+    }
+
+    #[test]
+    fn led_dims_and_turns_off_as_capacitor_discharges() {
+        use crate::canvas::draw::{PaintCtx, Palette};
+        use crate::canvas::{Canvas, Point, Wire};
+        use crate::components::tests::recorder::{DrawOp, DrawRecorder};
+
+        let mut canvas = Canvas::empty();
+        let cap_id = canvas.scene_mut().add_capacitor(0.0, 40.0, 10e-6);
+        canvas.set_prop_text_for(&cap_id, "InitVolt".into(), "5 V".into());
+        let res_id = canvas.scene_mut().add_resistor(0.0, 0.0, 100.0);
+        let led_id = canvas.scene_mut().add_led(60.0, 0.0);
+
+        let connect = |c: &mut Canvas, wid: &str, a: &str, b: &str| {
+            c.scene_mut().add_saved_wire(Wire::from_saved(
+                wid,
+                a,
+                b,
+                vec![Point::new(0.0, 0.0), Point::new(10.0, 0.0)],
+            ));
+        };
+        connect(
+            &mut canvas,
+            "w1",
+            &format!("{cap_id}-lPin"),
+            &format!("{res_id}-lPin"),
+        );
+        connect(
+            &mut canvas,
+            "w2",
+            &format!("{res_id}-rPin"),
+            &format!("{led_id}-lPin"),
+        );
+        connect(
+            &mut canvas,
+            "w3",
+            &format!("{led_id}-rPin"),
+            &format!("{cap_id}-rPin"),
+        );
+
+        canvas.power_on();
+        let pal = Palette::light();
+        let paint_circle_count = |c: &Canvas| -> usize {
+            let mut rec = DrawRecorder::new();
+            let item = c.scene().item_by_id(&led_id).unwrap();
+            let ctx = PaintCtx {
+                canvas: c,
+                pal: &pal,
+                scale: 1.0,
+                item_id: &item.id,
+                on_board: false,
+                active_item_id: None,
+            };
+            item.kind.paint(&mut rec, &ctx);
+            rec.ops
+                .iter()
+                .filter(|op| matches!(op, DrawOp::FillCircle { .. }))
+                .count()
+        };
+
+        // Initially conducting ~25.8 mA: lit disk + 4 halo circles (plus dim base).
+        assert!(paint_circle_count(&canvas) >= 5);
+        assert!(canvas.led_die_current(&led_id, 0).unwrap() > 0.02);
+
+        // Advance 10 ms (10 τ for 10 µF * 100 Ω): capacitor rests at ~2.400 V
+        // with < 2 µA remaining, so the LED must turn completely off (1 circle).
+        canvas
+            .running_circuit_mut()
+            .unwrap()
+            .run_ps(10_000_000_000)
+            .unwrap();
+        assert!(canvas.led_die_current(&led_id, 0).unwrap() < 5e-6);
+        assert_eq!(paint_circle_count(&canvas), 1);
     }
 }

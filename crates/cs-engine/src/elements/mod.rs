@@ -138,11 +138,13 @@ pub enum Kind {
         capacitance: f64,
         resistance: f64,
         volt: f64,
+        current: f64,
     },
     ElCapacitor {
         capacitance: f64,
         resistance: f64,
         volt: f64,
+        current: f64,
     },
     /// Backward-Euler companion with series winding resistance:
     /// `G = 1 / (R + L/dt)`, `Isrc = G · (L/dt) · ieq`, where `ieq = -i_prev`.
@@ -481,6 +483,7 @@ pub enum Kind {
         capacitance: f64,
         resistance: f64,
         volt: f64,
+        current: f64,
     },
     VarInductor {
         inductance: f64,
@@ -873,6 +876,7 @@ impl Kind {
         cache: &PinCache,
         nodes: &[ENode],
         dt: f64,
+        reactive_updated: bool,
         pin_volt: impl Fn(&str) -> Option<f64>,
     ) -> Option<f64> {
         match (self, suffix) {
@@ -1040,23 +1044,30 @@ impl Kind {
                     capacitance,
                     resistance,
                     volt,
+                    current,
                 }
                 | Kind::ElCapacitor {
                     capacitance,
                     resistance,
                     volt,
+                    current,
                 }
                 | Kind::VarCapacitor {
                     capacitance,
                     resistance,
                     volt,
+                    current,
                 },
                 PinSuffix::Left | PinSuffix::Right,
             ) => {
                 let v0 = cache.left.and_then(|i| nodes.get(i)).map(|n| n.volt)?;
                 let v1 = cache.right.and_then(|i| nodes.get(i)).map(|n| n.volt)?;
-                let g = capacitor_companion_g(*capacitance, *resistance, dt.max(1e-18));
-                let i = (v0 - v1 - *volt) * g;
+                let i = if reactive_updated {
+                    *current
+                } else {
+                    let g = capacitor_companion_g(*capacitance, *resistance, dt.max(1e-18));
+                    (v0 - v1 - *volt) * g
+                };
                 Some(if suffix == PinSuffix::Left { -i } else { i })
             }
             (
@@ -1074,8 +1085,13 @@ impl Kind {
             ) => {
                 let v0 = cache.left.and_then(|i| nodes.get(i)).map(|n| n.volt)?;
                 let v1 = cache.right.and_then(|i| nodes.get(i)).map(|n| n.volt)?;
-                let (g, i_src) = inductor_companion(*inductance, *resistance, *ieq, dt.max(1e-18));
-                let i = (v0 - v1) * g - i_src;
+                let i = if reactive_updated {
+                    -*ieq
+                } else {
+                    let (g, i_src) =
+                        inductor_companion(*inductance, *resistance, *ieq, dt.max(1e-18));
+                    (v0 - v1) * g - i_src
+                };
                 Some(if suffix == PinSuffix::Left { -i } else { i })
             }
             (
@@ -1088,48 +1104,53 @@ impl Kind {
                 | PinSuffix::TransformerA1
                 | PinSuffix::TransformerA2,
             ) => {
-                let comp = state.companion(dt);
-                let p1 = cache.left;
-                let p2 = cache.right;
-                let s1 = cache.in0;
-                let s2 = cache.in1;
-                let ct = cache.mid;
-                let a1 = cache.collector;
-                let a2 = cache.emitter;
+                let i_wind = if reactive_updated {
+                    [state.i1, state.i2, state.i3, state.i4]
+                } else {
+                    let comp = state.companion(dt);
+                    let p1 = cache.left;
+                    let p2 = cache.right;
+                    let s1 = cache.in0;
+                    let s2 = cache.in1;
+                    let ct = cache.mid;
+                    let a1 = cache.collector;
+                    let a2 = cache.emitter;
 
-                let dim = comp.dim;
-                let pairs: [(Option<usize>, Option<usize>); 4] = match dim {
-                    2 => [(p1, p2), (s1, s2), (None, None), (None, None)],
-                    3 if state.center_tap => [(p1, p2), (s1, ct), (ct, s2), (None, None)],
-                    3 => [(p1, p2), (s1, s2), (a1, a2), (None, None)],
-                    4 => [(p1, p2), (s1, ct), (ct, s2), (a1, a2)],
-                    _ => return None,
-                };
+                    let dim = comp.dim;
+                    let pairs: [(Option<usize>, Option<usize>); 4] = match dim {
+                        2 => [(p1, p2), (s1, s2), (None, None), (None, None)],
+                        3 if state.center_tap => [(p1, p2), (s1, ct), (ct, s2), (None, None)],
+                        3 => [(p1, p2), (s1, s2), (a1, a2), (None, None)],
+                        4 => [(p1, p2), (s1, ct), (ct, s2), (a1, a2)],
+                        _ => return None,
+                    };
 
-                let mut v = [0.0; 4];
-                let mut closed = [false; 4];
-                for w in 0..dim {
-                    let (na, nb) = pairs[w];
-                    if let (Some(a), Some(b)) = (na, nb) {
-                        if a < nodes.len() && b < nodes.len() {
-                            v[w] = nodes[a].volt - nodes[b].volt;
-                            closed[w] = true;
-                        }
-                    }
-                }
-
-                let mut i_wind = [0.0; 4];
-                for j in 0..dim {
-                    if closed[j] {
-                        let mut sum = comp.i_hist[j];
-                        for col in 0..dim {
-                            if closed[col] {
-                                sum += comp.g[j][col] * v[col];
+                    let mut v = [0.0; 4];
+                    let mut closed = [false; 4];
+                    for w in 0..dim {
+                        let (na, nb) = pairs[w];
+                        if let (Some(a), Some(b)) = (na, nb) {
+                            if a < nodes.len() && b < nodes.len() {
+                                v[w] = nodes[a].volt - nodes[b].volt;
+                                closed[w] = true;
                             }
                         }
-                        i_wind[j] = sum;
                     }
-                }
+
+                    let mut i_wind = [0.0; 4];
+                    for j in 0..dim {
+                        if closed[j] {
+                            let mut sum = comp.i_hist[j];
+                            for col in 0..dim {
+                                if closed[col] {
+                                    sum += comp.g[j][col] * v[col];
+                                }
+                            }
+                            i_wind[j] = sum;
+                        }
+                    }
+                    i_wind
+                };
 
                 let ip = i_wind[0];
                 match suffix {

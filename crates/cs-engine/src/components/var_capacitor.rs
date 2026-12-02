@@ -104,6 +104,7 @@ impl VarCapacitor {
             capacitance: self.capacitance.max(MIN_C),
             resistance: self.resistance.max(MIN_OHMS),
             volt: self.init_volt,
+            current: 0.0,
         }
     }
 

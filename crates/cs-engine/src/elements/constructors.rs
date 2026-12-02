@@ -86,6 +86,7 @@ impl Comp {
                 capacitance: farads.max(CAP_MIN),
                 resistance: ohms.max(0.0),
                 volt: 0.0,
+                current: 0.0,
             },
         }
     }
@@ -97,6 +98,7 @@ impl Comp {
                 capacitance: farads.max(CAP_MIN),
                 resistance: CAPACITOR_DEFAULT_OHMS,
                 volt: 0.0,
+                current: 0.0,
             },
         }
     }

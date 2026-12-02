@@ -23,6 +23,7 @@ pub struct CircMatrix {
     singles: Vec<usize>,
     scratch_a: Vec<f64>,
     scratch_b: Vec<f64>,
+    scratch_err: Vec<f64>,
 }
 
 impl CircMatrix {
@@ -35,6 +36,7 @@ impl CircMatrix {
             singles: Vec::new(),
             scratch_a: Vec::new(),
             scratch_b: Vec::new(),
+            scratch_err: Vec::new(),
         }
     }
 
@@ -145,6 +147,9 @@ impl CircMatrix {
             if self.scratch_b.len() < n {
                 self.scratch_b.resize(n, 0.0);
             }
+            if self.scratch_err.len() < n {
+                self.scratch_err.resize(n, 0.0);
+            }
             if !lu_group(
                 &self.a,
                 self.n,
@@ -153,6 +158,7 @@ impl CircMatrix {
                 volts,
                 &mut self.scratch_a,
                 &mut self.scratch_b,
+                &mut self.scratch_err,
             ) {
                 ok = false;
             }
@@ -179,6 +185,7 @@ fn lu_group(
     volts: &mut [f64],
     scratch_a: &mut [f64],
     scratch_b: &mut [f64],
+    scratch_err: &mut [f64],
 ) -> bool {
     let n = group.len();
     for (row, &gi) in group.iter().enumerate() {
@@ -187,7 +194,9 @@ fn lu_group(
         }
     }
 
-    // factorMatrix
+    // factorMatrix (tracking forward cancellation + propagated pivot error so
+    // stiff floating islands recognize roundoff-polluted zero pivots without
+    // swallowing genuine small grounded conductances in uncoupled rows).
     for col in 0..n {
         for row in 0..col {
             let mut q = scratch_a[row * n + col];
@@ -203,12 +212,29 @@ fn lu_group(
             }
             scratch_a[row * n + col] = q;
         }
+        let mut err = f64::EPSILON * a_full[group[col] * n_full + group[col]].abs();
+        for k in 0..col {
+            let l_ck = scratch_a[col * n + k];
+            let u_kc = scratch_a[k * n + col];
+            let term = (l_ck * u_kc).abs();
+            if term > 0.0 {
+                err += f64::EPSILON * term;
+                let u_kk = scratch_a[k * n + k].abs();
+                if u_kk > 0.0 {
+                    err += (term / u_kk) * scratch_err[k];
+                }
+            }
+        }
+        scratch_err[col] = err;
         if col != n - 1 {
             let div = scratch_a[col * n + col];
-            let diag = a_full[group[col] * n_full + group[col]].abs();
-            if div.abs() > 16.0 * f64::EPSILON * diag {
+            if div.abs() > 64.0 * err {
                 for row in col + 1..n {
                     scratch_a[row * n + col] /= div;
+                }
+            } else {
+                for row in col + 1..n {
+                    scratch_a[row * n + col] = 0.0;
                 }
             }
         }
@@ -249,17 +275,26 @@ fn lu_group(
             tot -= scratch_a[i * n + j] * b[j];
         }
         let div = scratch_a[i * n + i];
-        let diag = a_full[group[i] * n_full + group[i]].abs();
-        let pivot_tol = 16.0 * f64::EPSILON * diag;
+        let pivot_tol = 64.0 * scratch_err[i];
         // A zero pivot with a zero residual is a free reference. Hold that
         // node at 0 V. A nonzero residual has no solution.
         let volt = if div.abs() > pivot_tol {
             tot / div
-        } else if tot.abs() <= rhs_tol {
-            0.0
         } else {
-            is_ok = false;
-            0.0
+            let mut b_tol = rhs_tol;
+            for k in 0..i {
+                let l_ik = scratch_a[i * n + k];
+                let u_kk = scratch_a[k * n + k].abs();
+                if l_ik != 0.0 && u_kk > 0.0 {
+                    b_tol += 64.0 * (l_ik * b[k]).abs() * (scratch_err[k] / u_kk);
+                }
+            }
+            if tot.abs() <= b_tol {
+                0.0
+            } else {
+                is_ok = false;
+                0.0
+            }
         };
         b[i] = volt;
         volts[group[i]] = volt;
@@ -476,5 +511,51 @@ mod tests {
         approx(v[0] - v[1], 0.42);
         approx(v[2] - v[1], 0.28);
         approx(v[1], 0.0);
+    }
+
+    #[test]
+    fn stiff_floating_3x3_pins_reference_node_to_zero() {
+        // Stiff floating 10 mF capacitor (G_c ≈ 9901 S at 1 µs) in parallel with
+        // R2 = 100 Ω and R1 = 100 Ω + LED (2.4 V, 0.6 Ω) with no ground.
+        // Without propagated pivot error tracking, eliminating the 10,000 S rows
+        // leaves ~1e-12 noise on row 2 (diag ~1.68 S), causing ±150 V jumps.
+        let mut m = CircMatrix::new(3);
+        m.analyze(&[vec![2, 1], vec![2, 0], vec![0, 1]]);
+        let g_c = 1.0 / (1e-6 + 1e-6 / 10e-3);
+        let v_init = 5.0;
+        let g_r = 0.01;
+        let g_led = 1.0 / 0.6;
+        let i_led = 2.4 * g_led;
+
+        m.stamp_diagonal(0, g_c + g_r + g_r);
+        m.stamp_matrix(0, 1, -(g_c + g_r));
+        m.stamp_matrix(0, 2, -g_r);
+        m.stamp_coef(0, v_init * g_c);
+
+        m.stamp_diagonal(1, g_c + g_r + g_led);
+        m.stamp_matrix(1, 0, -(g_c + g_r));
+        m.stamp_matrix(1, 2, -g_led);
+        m.stamp_coef(1, -v_init * g_c - i_led);
+
+        m.stamp_diagonal(2, g_r + g_led);
+        m.stamp_matrix(2, 0, -g_r);
+        m.stamp_matrix(2, 1, -g_led);
+        m.stamp_coef(2, i_led);
+
+        let mut v = vec![0.0; 3];
+        assert!(m.solve(&mut v));
+        // Row 2 is the free reference and must pin cleanly to 0 V.
+        approx(v[2], 0.0);
+        assert!(
+            ((v[0] - v[1]) - 5.0).abs() < 1e-4,
+            "Vcap should be ~5 V, got {}",
+            v[0] - v[1]
+        );
+        let expected_vled = 2.4 + ((v[0] - v[1]) - 2.4) / (100.0 + 0.6) * 0.6;
+        assert!(
+            ((v[2] - v[1]) - expected_vled).abs() < 1e-6,
+            "Vled mismatch: got {}, expected {expected_vled}",
+            v[2] - v[1]
+        );
     }
 }

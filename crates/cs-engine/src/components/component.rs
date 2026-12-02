@@ -7,6 +7,110 @@ use crate::matrix::CircMatrix;
 
 pub use crate::canvas::PinDirection;
 
+/// Corner identifier in component-local coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResizeCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl ResizeCorner {
+    pub const ALL: [Self; 4] = [
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomRight,
+    ];
+    pub const TOP: [Self; 2] = [Self::TopLeft, Self::TopRight];
+    pub const RIGHT: [Self; 2] = [Self::TopRight, Self::BottomRight];
+
+    pub const fn opposite(self) -> Self {
+        match self {
+            Self::TopLeft => Self::BottomRight,
+            Self::TopRight => Self::BottomLeft,
+            Self::BottomLeft => Self::TopRight,
+            Self::BottomRight => Self::TopLeft,
+        }
+    }
+
+    /// Outward sign `(sx, sy)` in component-local Y-down space.
+    pub const fn signs(self) -> (f64, f64) {
+        match self {
+            Self::TopLeft => (-1.0, -1.0),
+            Self::TopRight => (1.0, -1.0),
+            Self::BottomLeft => (-1.0, 1.0),
+            Self::BottomRight => (1.0, 1.0),
+        }
+    }
+
+    /// Corner position on `rect` in component-local space.
+    pub fn point_on(self, rect: Rect) -> Point {
+        match self {
+            Self::TopLeft => Point::new(rect.left(), rect.top()),
+            Self::TopRight => Point::new(rect.right(), rect.top()),
+            Self::BottomLeft => Point::new(rect.left(), rect.bottom()),
+            Self::BottomRight => Point::new(rect.right(), rect.bottom()),
+        }
+    }
+}
+
+/// How a component's origin behaves during corner-handle resizing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResizeAnchor {
+    /// Pinless centered box: dragging a corner shifts `(item.x, item.y)` so
+    /// the opposite corner stays fixed in scene space.
+    OppositeCorner,
+    /// Fixed-origin box: `(item.x, item.y)` stays put so pins remain on-grid.
+    /// Each axis either grows symmetrically around `0` or away from its
+    /// opposite edge.
+    FixedOrigin { sym_x: bool, sym_y: bool },
+}
+
+/// Interactive corner-resize specification for a component in local space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResizeSpec {
+    /// Local rectangle whose corners carry resize handles.
+    pub rect: Rect,
+    /// Active corners that expose resize handles.
+    pub corners: &'static [ResizeCorner],
+    /// Minimum `(w, h)` of `rect`.
+    pub min_size: (f64, f64),
+    /// Maximum `(w, h)` of `rect`.
+    pub max_size: (f64, f64),
+    /// Fixed non-scaling `(width, height)` chrome inside `rect` (e.g. the
+    /// fixed left channel sidebar on `Oscope`/`LogicAnalyzer`). Aspect-ratio
+    /// locking preserves `(w - fixed_w) / (h - fixed_h)` so the inner view
+    /// keeps its proportions across sizes.
+    pub fixed_inset: (f64, f64),
+    /// Lock aspect ratio by default (`Shift` toggles).
+    pub lock_aspect_default: bool,
+    /// When `true` (e.g. borderless images), draw a selection border frame
+    /// with corner squares on `rect`. When `false` (components that already
+    /// draw their own border), omit the extra frame and draw floating circles
+    /// slightly outside each corner.
+    pub show_frame: bool,
+    /// How `(item.x, item.y)` behaves during resize.
+    pub anchor: ResizeAnchor,
+    /// Whether resizing modifies simulation structure (`refresh_sim_component` on release).
+    pub structural: bool,
+}
+
+impl ResizeSpec {
+    /// Center of the visual/hit handle for `corner` in component-local space.
+    pub fn handle_local_pos(&self, corner: ResizeCorner, scale: f64) -> Point {
+        let pt = corner.point_on(self.rect);
+        if self.show_frame {
+            pt
+        } else {
+            let (sx, sy) = corner.signs();
+            let gap = (5.5 / scale.max(0.1)).clamp(2.5, 14.0);
+            Point::new(pt.x + sx * gap, pt.y + sy * gap)
+        }
+    }
+}
+
 /// Pin in component-local coordinates. Scene fills `item_id` when placing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompPin {
@@ -209,6 +313,18 @@ pub trait Component: Sized + 'static {
     /// bits that sit outside [`body`]. Hit-testing still uses `body`.
     fn visual_rect(&self) -> Rect {
         self.body()
+    }
+
+    /// Interactive corner-resize specification in local coordinates, if this
+    /// component supports on-canvas corner-handle resizing.
+    fn resize_spec(&self) -> Option<ResizeSpec> {
+        None
+    }
+
+    /// Apply a new `(width, height)` corresponding to [`Self::resize_spec`]'s
+    /// `rect`. Returns `true` if the component's dimensions changed.
+    fn apply_resize(&mut self, _w: f64, _h: f64) -> bool {
+        false
     }
 
     /// Instance gate on top of [`PropDef::persist`]. Logic-subcircuit fields

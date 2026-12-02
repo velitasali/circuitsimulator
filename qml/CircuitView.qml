@@ -90,6 +90,8 @@ Item {
             case "splith":       return Qt.SplitHCursor
             case "splitv":       return Qt.SplitVCursor
             case "sizeall":      return Qt.SizeAllCursor
+            case "sizefdiag":    return Qt.SizeFDiagCursor
+            case "sizebdiag":    return Qt.SizeBDiagCursor
             case "pointinghand": return Qt.PointingHandCursor
             default:             return Qt.ArrowCursor
             }

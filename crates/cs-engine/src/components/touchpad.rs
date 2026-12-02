@@ -3,7 +3,7 @@
 use super::component::{resistor_g, stamp_conductance_between};
 use super::drawable::Drawable;
 use super::props::{PropDef, PropError, PropValue, expect_bool, expect_float, expect_int};
-use super::{CompPin, Component, Stampable};
+use super::{CompPin, Component, ResizeAnchor, ResizeCorner, ResizeSpec, Stampable};
 use crate::canvas::PinGeom;
 use crate::canvas::draw::{Align, Draw, PaintCtx};
 use crate::canvas::{Point, Rect};
@@ -273,6 +273,42 @@ impl Component for TouchPad {
     fn visual_rect(&self) -> Rect {
         // Crosshair arms (±6 px + stroke) extend past the pad at left, top, and right edges.
         self.body().adjust(-7.0, -7.0, 7.0, 0.0)
+    }
+
+    fn resize_spec(&self) -> Option<ResizeSpec> {
+        let w = self.width as f64;
+        let h = self.height as f64;
+        Some(ResizeSpec {
+            rect: Rect::new(-w / 2.0, -h, w, h),
+            corners: &ResizeCorner::TOP,
+            min_size: (MIN_DIM as f64, MIN_DIM as f64),
+            max_size: (MAX_DIM as f64, MAX_DIM as f64),
+            fixed_inset: (0.0, 0.0),
+            lock_aspect_default: false,
+            show_frame: false,
+            anchor: ResizeAnchor::FixedOrigin {
+                sym_x: true,
+                sym_y: false,
+            },
+            structural: true,
+        })
+    }
+
+    fn apply_resize(&mut self, w: f64, h: f64) -> bool {
+        let nw = w.round().clamp(MIN_DIM as f64, MAX_DIM as f64) as i32;
+        let nh = h.round().clamp(MIN_DIM as f64, MAX_DIM as f64) as i32;
+        if self.width == nw && self.height == nh {
+            return false;
+        }
+        self.width = nw;
+        self.height = nh;
+        if self.x_pos > nw {
+            self.x_pos = nw;
+        }
+        if self.y_pos > nh {
+            self.y_pos = nh;
+        }
+        true
     }
 
     fn interact_press(&mut self, local: Point) -> bool {

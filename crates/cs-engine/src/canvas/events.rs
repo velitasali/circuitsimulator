@@ -23,6 +23,8 @@ pub const KEY_ESCAPE: i32 = 0x0100_0000;
 pub const KEY_BACKSPACE: i32 = 0x0100_0003;
 pub const KEY_DELETE: i32 = 0x0100_0007;
 pub const KEY_SHIFT: i32 = 0x0100_0020;
+pub const KEY_CONTROL: i32 = 0x0100_0021;
+pub const KEY_META: i32 = 0x0100_0022;
 pub const KEY_PLUS: i32 = 0x2b;
 pub const KEY_MINUS: i32 = 0x2d;
 pub const KEY_0: i32 = 0x30;
@@ -52,6 +54,8 @@ pub enum CursorKind {
     SplitH,
     SplitV,
     SizeAll,
+    SizeFDiag,
+    SizeBDiag,
     PointingHand,
 }
 
@@ -65,6 +69,8 @@ impl CursorKind {
             Self::SplitH => "splith",
             Self::SplitV => "splitv",
             Self::SizeAll => "sizeall",
+            Self::SizeFDiag => "sizefdiag",
+            Self::SizeBDiag => "sizebdiag",
             Self::PointingHand => "pointinghand",
         }
     }
@@ -84,6 +90,10 @@ pub struct Change {
     pub anim: bool,
     pub history: bool,
     pub props: bool,
+    /// Lightweight property-value refresh (e.g. during live resize drag):
+    /// notifies QML `propsChanged` so docked/floating property editors update
+    /// in place without rebuilding device/MCU/subcircuit lists.
+    pub prop_values: bool,
     pub open_props: bool,
     pub plots: bool,
     pub settings: bool,
@@ -108,6 +118,7 @@ impl Change {
         self.anim |= other.anim;
         self.history |= other.history;
         self.props |= other.props;
+        self.prop_values |= other.prop_values;
         self.open_props |= other.open_props;
         self.plots |= other.plots;
         self.settings |= other.settings;
@@ -360,6 +371,38 @@ impl Canvas {
                 c.cursor = true;
             }
             return c;
+        }
+
+        if button == BUTTON_LEFT {
+            if let Some((index, corner)) = self.hit_resize_handle(scene) {
+                if self.hit_pin.take().is_some() || self.hit_label_info.take().is_some() {
+                    c.items = true;
+                }
+                let (start_pos, start_rect, grab_offset_local, want_cursor) = {
+                    let item = &self.scene.items()[index];
+                    let spec = item.kind.resize_spec().expect("hit handle has spec");
+                    let corner_local = corner.point_on(spec.rect);
+                    let press_local = item.map_scene(scene);
+                    (
+                        item.position(),
+                        spec.rect,
+                        corner_local.sub(press_local),
+                        Self::resize_cursor_for(item, corner),
+                    )
+                };
+                self.pending = Some(self.snapshot());
+                self.drag = Drag::Resize {
+                    index,
+                    corner,
+                    start_pos,
+                    start_rect,
+                    grab_offset_local,
+                    changed: false,
+                };
+                self.set_hovered_resize_handle(Some((index, corner)));
+                c.merge(self.set_cursor(want_cursor));
+                return c;
+            }
         }
 
         if button == BUTTON_LEFT && shift && !ctrl && target.is_none() {
@@ -707,6 +750,11 @@ impl Canvas {
                     }
                 }
             }
+            Drag::Resize { .. } => {
+                if self.apply_resize_drag(scene, mods) {
+                    c.prop_values = true;
+                }
+            }
             Drag::None => {
                 c.merge(self.update_hover(scene, mods));
             }
@@ -895,6 +943,11 @@ impl Canvas {
                 c.merge(self.set_cursor(CursorKind::Arrow));
                 c.merge(self.update_hover(self.last_scene, mods));
             }
+            Drag::Resize { index, changed, .. } => {
+                c.merge(self.finish_resize_drag(index, changed));
+                self.drag = Drag::None;
+                c.merge(self.update_hover(self.last_scene, mods));
+            }
             Drag::None => {
                 self.drag = Drag::None;
             }
@@ -962,9 +1015,13 @@ impl Canvas {
                     }
                 }
             }
+            Drag::Resize { index, changed, .. } => {
+                c.merge(self.finish_resize_drag(index, changed));
+            }
             _ => {}
         }
         self.drag = Drag::None;
+        self.set_hovered_resize_handle(None);
         if self.hovered_pin.take().is_some() {
             c.hovered_pin = true;
         }
@@ -1131,6 +1188,15 @@ impl Canvas {
                 return c;
             }
         }
+        if !auto_repeat
+            && matches!(key, KEY_SHIFT | KEY_CONTROL | KEY_META)
+            && matches!(self.drag, Drag::Resize { .. })
+        {
+            return Change {
+                prop_values: self.apply_resize_drag(self.last_scene, mods),
+                ..Change::default()
+            };
+        }
         if key == KEY_SHIFT && !auto_repeat && self.scene.drawing() {
             if self.route_draft(self.last_scene, true) {
                 return Change {
@@ -1141,6 +1207,9 @@ impl Canvas {
             return Change::default();
         }
         if key == KEY_ESCAPE {
+            if matches!(self.drag, Drag::Resize { .. }) {
+                return self.revert_resize_drag();
+            }
             if self.board_layout.is_some() {
                 return self.exit_board_layout();
             }
@@ -1179,6 +1248,14 @@ impl Canvas {
     pub fn key_release(&mut self, key: i32, mods: u32, text: &str, auto_repeat: bool) -> Change {
         if auto_repeat {
             return Change::default();
+        }
+        if matches!(key, KEY_SHIFT | KEY_CONTROL | KEY_META)
+            && matches!(self.drag, Drag::Resize { .. })
+        {
+            return Change {
+                prop_values: self.apply_resize_drag(self.last_scene, mods),
+                ..Change::default()
+            };
         }
         if key == KEY_SHIFT && self.scene.drawing() {
             if self.route_draft(self.last_scene, false) {
@@ -1341,6 +1418,7 @@ impl Canvas {
     pub(crate) fn update_hover(&mut self, scene: Point, mods: u32) -> Change {
         if self.board_layout.is_some() {
             let mut c = Change::default();
+            self.set_hovered_resize_handle(None);
             if self.hovered_pin.take().is_some() {
                 c.hovered_pin = true;
             }
@@ -1352,6 +1430,19 @@ impl Canvas {
             c.merge(self.set_cursor(want));
             return c;
         }
+        let mut c = Change::default();
+        if self.link_mode.is_none() && !self.scene.drawing() {
+            if let Some((index, corner)) = self.hit_resize_handle(scene) {
+                self.set_hovered_resize_handle(Some((index, corner)));
+                if self.hovered_pin.take().is_some() {
+                    c.hovered_pin = true;
+                }
+                let want = Self::resize_cursor_for(&self.scene.items()[index], corner);
+                c.merge(self.set_cursor(want));
+                return c;
+            }
+        }
+        self.set_hovered_resize_handle(None);
         let alt = mods & MOD_ALT != 0;
         let target = self.scene.hit_top(scene);
         let node_index = match &target {
@@ -1371,7 +1462,6 @@ impl Canvas {
             _ if alt => node_pin.as_ref().map(|p| p.id.clone()),
             _ => None,
         };
-        let mut c = Change::default();
         if self.hovered_pin != id {
             self.hovered_pin = id;
             c.hovered_pin = true;

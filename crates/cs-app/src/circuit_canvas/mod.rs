@@ -565,11 +565,11 @@ impl CircuitCanvas {
             self.history_changed();
             self.persist_circuit_draft();
         }
-        if c.props {
+        if c.props || c.prop_values {
             self.props_changed();
-            if !c.items {
-                self.devices_changed();
-            }
+        }
+        if c.props && !c.items {
+            self.devices_changed();
         }
         if c.items || c.props {
             self.refresh_mcu_info();

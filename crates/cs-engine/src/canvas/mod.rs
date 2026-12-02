@@ -28,6 +28,7 @@ mod wire;
 pub(crate) mod wire_tool;
 
 pub use crate::CircSettings;
+use crate::components::{ResizeAnchor, ResizeCorner};
 use crate::elements::Kind;
 pub use dirty::DirtySet;
 pub use draw::{Align, Color, Draw, PaintCtx, Palette, TextStyle};
@@ -42,7 +43,7 @@ pub use export::{
     render_viewport_regions_mut, render_viewport_regions_projected_mut, save_image, svg_string,
 };
 pub use files::{MemoryItemInfo, TunnelGroupInfo};
-pub use geom::{Point, Rect, map_rect, map_scene, snap_to_grid4, to_grid};
+pub use geom::{Point, Rect, map_local, map_rect, map_scene, snap_to_grid4, to_grid};
 pub use image_buf::ImageBuf;
 pub use pin::{PIN_HIT_RADIUS, Pin, PinDirection, PinGeom};
 pub use place::PlaceKind;
@@ -156,6 +157,7 @@ pub struct Canvas {
     pub(crate) show_scroll: bool,
     pub(crate) show_component_rect: bool,
     pub(crate) hovered_pin: Option<String>,
+    pub(crate) hovered_resize_handle: Option<(usize, ResizeCorner)>,
     pub(crate) sim_running: bool,
     pub(crate) sim_paused: bool,
     pub(crate) pin_volts: std::collections::HashMap<String, f64>,
@@ -269,6 +271,7 @@ impl Canvas {
             show_scroll: false,
             show_component_rect: false,
             hovered_pin: None,
+            hovered_resize_handle: None,
             sim_running: false,
             sim_paused: false,
             pin_volts: std::collections::HashMap::new(),
@@ -928,6 +931,306 @@ impl Canvas {
         Some((g.index, g.is_val, kind))
     }
 
+    /// Index of the singly-selected resizable component when resize handles are
+    /// active (normal editing mode, not board layout, linking, or wire drawing).
+    pub fn selected_resizable_index(&self) -> Option<usize> {
+        if self.board_layout.is_some() || self.link_mode.is_some() || self.scene.drawing() {
+            return None;
+        }
+        if self.scene.selected_count() != 1 {
+            return None;
+        }
+        self.scene
+            .items()
+            .iter()
+            .enumerate()
+            .find(|(_, it)| it.selected && it.kind.resize_spec().is_some())
+            .map(|(i, _)| i)
+    }
+
+    /// Highlighted corner handle (either actively dragged or hovered).
+    pub fn active_resize_handle(&self) -> Option<(usize, ResizeCorner)> {
+        match self.drag {
+            Drag::Resize { index, corner, .. } => Some((index, corner)),
+            _ => self.hovered_resize_handle,
+        }
+    }
+
+    pub(crate) fn set_hovered_resize_handle(&mut self, next: Option<(usize, ResizeCorner)>) {
+        if self.hovered_resize_handle == next {
+            return;
+        }
+        let prev_id = self
+            .hovered_resize_handle
+            .and_then(|(idx, _)| self.scene.items().get(idx))
+            .map(|it| it.id.clone());
+        self.hovered_resize_handle = next;
+        let next_id = next
+            .and_then(|(idx, _)| self.scene.items().get(idx))
+            .map(|it| it.id.clone());
+        if let Some(id) = prev_id.as_deref() {
+            self.dirty_item_now(id);
+        }
+        if let Some(id) = next_id.as_deref() {
+            if prev_id.as_deref() != Some(id) {
+                self.dirty_item_now(id);
+            }
+        }
+    }
+
+    pub(crate) fn hit_resize_handle(&self, scene: Point) -> Option<(usize, ResizeCorner)> {
+        const HANDLE_HIT_SCREEN_RADIUS: f64 = 7.0;
+        let index = self.selected_resizable_index()?;
+        let item = self.scene.items().get(index)?;
+        let spec = item.kind.resize_spec()?;
+        let zoom = self.viewport.zoom().max(0.1);
+        let hit_r = (HANDLE_HIT_SCREEN_RADIUS / zoom).clamp(3.0, 24.0);
+        let mut best: Option<(ResizeCorner, f64)> = None;
+        for &corner in spec.corners {
+            let corner_scene = item.map_local(spec.handle_local_pos(corner, zoom));
+            let dx = (scene.x - corner_scene.x).abs();
+            let dy = (scene.y - corner_scene.y).abs();
+            if dx <= hit_r && dy <= hit_r {
+                let dist = dx.hypot(dy);
+                if best.is_none_or(|(_, d)| dist < d) {
+                    best = Some((corner, dist));
+                }
+            }
+        }
+        best.map(|(corner, _)| (index, corner))
+    }
+
+    pub(crate) fn resize_cursor_for(item: &Item, corner: ResizeCorner) -> CursorKind {
+        let (sx, sy) = corner.signs();
+        let v = map_local(
+            Point::zero(),
+            Point::new(sx, sy),
+            item.rotation,
+            item.hflip,
+            item.vflip,
+        );
+        if v.x * v.y >= 0.0 {
+            CursorKind::SizeFDiag
+        } else {
+            CursorKind::SizeBDiag
+        }
+    }
+
+    pub(crate) fn apply_resize_drag(&mut self, scene: Point, mods: u32) -> bool {
+        let Drag::Resize {
+            index,
+            corner,
+            start_pos,
+            start_rect,
+            grab_offset_local,
+            changed,
+        } = self.drag
+        else {
+            return false;
+        };
+        let Some(item) = self.scene.items().get(index) else {
+            return false;
+        };
+        let Some(spec) = item.kind.resize_spec() else {
+            return false;
+        };
+        let uid = item.id.clone();
+        let rot = item.rotation;
+        let hflip = item.hflip;
+        let vflip = item.vflip;
+
+        let shift = mods & MOD_SHIFT != 0;
+        let grid_snap = Self::cmd(mods);
+        let lock_aspect = spec.lock_aspect_default ^ shift;
+
+        let raw_corner_local =
+            map_scene(start_pos, scene, rot, hflip, vflip).add(grab_offset_local);
+        let target_local = if grid_snap {
+            let corner_scene = map_local(start_pos, raw_corner_local, rot, hflip, vflip);
+            let snapped_scene = Point::new(
+                (corner_scene.x / 8.0).round() * 8.0,
+                (corner_scene.y / 8.0).round() * 8.0,
+            );
+            map_scene(start_pos, snapped_scene, rot, hflip, vflip)
+        } else {
+            raw_corner_local
+        };
+
+        let (sx, sy) = corner.signs();
+        let anchor_local = corner.opposite().point_on(start_rect);
+        let (raw_w, raw_h) = match spec.anchor {
+            ResizeAnchor::OppositeCorner => (
+                (target_local.x - anchor_local.x) * sx,
+                (target_local.y - anchor_local.y) * sy,
+            ),
+            ResizeAnchor::FixedOrigin { sym_x, sym_y } => (
+                if sym_x {
+                    2.0 * target_local.x * sx
+                } else {
+                    (target_local.x - anchor_local.x) * sx
+                },
+                if sym_y {
+                    2.0 * target_local.y * sy
+                } else {
+                    (target_local.y - anchor_local.y) * sy
+                },
+            ),
+        };
+
+        let (min_w, min_h) = spec.min_size;
+        let (max_w, max_h) = spec.max_size;
+        let (fw, fh) = spec.fixed_inset;
+        let inner_w0 = start_rect.w - fw;
+        let inner_h0 = start_rect.h - fh;
+        let (new_w, new_h) = if lock_aspect && inner_w0 > 1e-6 && inner_h0 > 1e-6 {
+            let aspect = inner_w0 / inner_h0;
+            let raw_iw = raw_w - fw;
+            let raw_ih = raw_h - fh;
+            let min_iw = (min_w - fw).max(1.0);
+            let min_ih = (min_h - fh).max(1.0);
+            let max_iw = (max_w - fw).max(min_iw);
+            let max_ih = (max_h - fh).max(min_ih);
+            let k = (raw_iw * inner_w0 + raw_ih * inner_h0)
+                / (inner_w0 * inner_w0 + inner_h0 * inner_h0);
+            let k_min = (min_iw / inner_w0).max(min_ih / inner_h0);
+            let k_max = (max_iw / inner_w0).min(max_ih / inner_h0);
+            let k = k.clamp(k_min, k_max);
+            let (iw, ih) = if grid_snap {
+                if inner_w0 >= inner_h0 {
+                    let w_lo = min_iw.max(min_ih * aspect);
+                    let w_hi = max_iw.min(max_ih * aspect);
+                    let w = (((inner_w0 * k) / 8.0).round() * 8.0).clamp(w_lo, w_hi);
+                    let h = (w / aspect).round().clamp(min_ih, max_ih);
+                    (w.round().clamp(min_iw, max_iw), h)
+                } else {
+                    let h_lo = min_ih.max(min_iw / aspect);
+                    let h_hi = max_ih.min(max_iw / aspect);
+                    let h = (((inner_h0 * k) / 8.0).round() * 8.0).clamp(h_lo, h_hi);
+                    let w = (h * aspect).round().clamp(min_iw, max_iw);
+                    (w, h.round().clamp(min_ih, max_ih))
+                }
+            } else {
+                (
+                    (inner_w0 * k).round().clamp(min_iw, max_iw),
+                    (inner_h0 * k).round().clamp(min_ih, max_ih),
+                )
+            };
+            ((fw + iw).clamp(min_w, max_w), (fh + ih).clamp(min_h, max_h))
+        } else {
+            (
+                raw_w.round().clamp(min_w, max_w),
+                raw_h.round().clamp(min_h, max_h),
+            )
+        };
+
+        let cur_x = item.x;
+        let cur_y = item.y;
+        let before_dirty = dirty::item_dirty_rect_at_zoom(item, self.viewport.zoom());
+        let item = &mut self.scene.items_mut()[index];
+        let resized = item.kind.apply_resize(new_w, new_h);
+        let (new_x, new_y) = match spec.anchor {
+            ResizeAnchor::OppositeCorner => {
+                if let Some(updated) = item.kind.resize_spec() {
+                    let old_anchor_scene = map_local(start_pos, anchor_local, rot, hflip, vflip);
+                    let new_anchor_local = corner.opposite().point_on(updated.rect);
+                    let new_anchor_scene =
+                        map_local(start_pos, new_anchor_local, rot, hflip, vflip);
+                    (
+                        start_pos.x + (old_anchor_scene.x - new_anchor_scene.x),
+                        start_pos.y + (old_anchor_scene.y - new_anchor_scene.y),
+                    )
+                } else {
+                    (start_pos.x, start_pos.y)
+                }
+            }
+            ResizeAnchor::FixedOrigin { .. } => (start_pos.x, start_pos.y),
+        };
+        let moved = (cur_x - new_x).abs() > 1e-6 || (cur_y - new_y).abs() > 1e-6;
+        item.x = new_x;
+        item.y = new_y;
+
+        let did_change = resized || moved;
+        if did_change {
+            self.dirty.mark_rect(before_dirty);
+            self.dirty_item_now(&uid);
+            if !changed {
+                self.drag = Drag::Resize {
+                    index,
+                    corner,
+                    start_pos,
+                    start_rect,
+                    grab_offset_local,
+                    changed: true,
+                };
+            }
+        }
+        did_change
+    }
+
+    pub(crate) fn finish_resize_drag(&mut self, index: usize, changed: bool) -> Change {
+        let mut c = Change::default();
+        if changed {
+            let item_info = self.scene.items().get(index).map(|it| {
+                (
+                    it.id.clone(),
+                    it.kind.resize_spec().is_some_and(|s| s.structural),
+                )
+            });
+            if self.commit_pending() {
+                c.history = true;
+            }
+            c.items = true;
+            c.prop_values = true;
+            if let Some((uid, structural)) = item_info {
+                if self.prop_uid.as_deref() == Some(&uid)
+                    || self.open_prop_uids.iter().any(|id| id == &uid)
+                {
+                    c.props = true;
+                }
+                if structural {
+                    c.merge(self.refresh_sim_component(&uid));
+                }
+            }
+        } else {
+            self.pending = None;
+        }
+        c
+    }
+
+    pub(crate) fn revert_resize_drag(&mut self) -> Change {
+        let mut c = Change::default();
+        if let Drag::Resize {
+            index,
+            start_pos,
+            start_rect,
+            changed,
+            ..
+        } = self.drag
+        {
+            if changed {
+                if let Some(uid) = self.scene.items().get(index).map(|it| it.id.clone()) {
+                    self.dirty_item_now(&uid);
+                    let item = &mut self.scene.items_mut()[index];
+                    item.x = start_pos.x;
+                    item.y = start_pos.y;
+                    item.kind.apply_resize(start_rect.w, start_rect.h);
+                    self.dirty_item_now(&uid);
+                    c.items = true;
+                    c.prop_values = true;
+                    if self.prop_uid.as_deref() == Some(&uid)
+                        || self.open_prop_uids.iter().any(|id| id == &uid)
+                    {
+                        c.props = true;
+                    }
+                }
+            }
+            self.pending = None;
+            self.drag = Drag::None;
+            c.merge(self.update_hover(self.last_scene, 0));
+        }
+        c
+    }
+
     pub fn has_pin_hit(&self) -> bool {
         self.hit_pin.is_some()
     }
@@ -1051,6 +1354,7 @@ impl Canvas {
             return Change::default();
         }
         self.sync_last_scene();
+        self.hovered_resize_handle = None;
         let mut c = Change::viewport_all();
         if self.hovered_pin.take().is_some() {
             c.hovered_pin = true;
@@ -1063,6 +1367,7 @@ impl Canvas {
             return Change::default();
         }
         self.sync_last_scene();
+        self.hovered_resize_handle = None;
         let mut c = Change::viewport_all();
         c.merge(self.update_hover(self.last_scene, 0));
         c
@@ -1073,6 +1378,7 @@ impl Canvas {
             return Change::default();
         }
         self.sync_last_scene();
+        self.hovered_resize_handle = None;
         let mut c = Change::viewport_all();
         c.merge(self.update_hover(self.last_scene, 0));
         c
@@ -1106,6 +1412,7 @@ impl Canvas {
             return Change::default();
         }
         self.sync_last_scene();
+        self.hovered_resize_handle = None;
         let mut c = Change::viewport_all();
         c.merge(self.update_hover(self.last_scene, 0));
         c
@@ -1121,6 +1428,7 @@ impl Canvas {
             return Change::default();
         }
         self.sync_last_scene();
+        self.hovered_resize_handle = None;
         let mut c = Change::viewport_all();
         c.merge(self.update_hover(self.last_scene, 0));
         c

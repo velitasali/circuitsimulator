@@ -1,7 +1,8 @@
 //! Canvas drag state machine.
 
-use crate::canvas::Point;
 use crate::canvas::scene::{LabelAxisX, LabelAxisY};
+use crate::canvas::{Point, Rect};
+use crate::components::ResizeCorner;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct AxisDetentState<T: Copy + Eq> {
@@ -63,5 +64,13 @@ pub(crate) enum Drag {
     },
     Interact {
         index: usize,
+    },
+    Resize {
+        index: usize,
+        corner: ResizeCorner,
+        start_pos: Point,
+        start_rect: Rect,
+        grab_offset_local: Point,
+        changed: bool,
     },
 }

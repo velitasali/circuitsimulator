@@ -135,6 +135,21 @@ pub fn display_columns(h_divs: f64) -> usize {
     n.clamp(2, 4096)
 }
 
+/// Display columns for an on-canvas oscilloscope symbol showing `h_divs`
+/// horizontal divisions. Ten divisions stay at [`SCOPE_CANVAS_DISPLAY_N`].
+pub fn canvas_scope_display_columns(h_divs: f64) -> usize {
+    let per_div = SCOPE_CANVAS_DISPLAY_N as f64 / 10.0;
+    let n = (h_divs.max(0.25) * per_div).round() as usize;
+    n.clamp(16, 4096)
+}
+
+/// Display columns for an on-canvas logic-analyzer symbol showing `h_divs`
+/// horizontal divisions (96 columns per 10 divisions, matching default density).
+pub fn canvas_la_display_columns(h_divs: f64) -> usize {
+    let n = (h_divs.max(0.25) * 9.6).round() as usize;
+    n.clamp(16, 2048)
+}
+
 /// Compute the new `time_pos` when no live sampler is attached (`t_base` is
 /// constant), keeping the timestamp at horizontal screen fraction
 /// `anchor_fraction` (`0.0` = left edge, `1.0` = right edge) fixed.

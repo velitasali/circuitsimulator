@@ -141,6 +141,73 @@ pub fn paint_label_detent_overlay(d: &mut dyn Draw, ctx: &PaintCtx<'_>, scene: &
     d.pop();
 }
 
+pub fn paint_resize_handles_overlay(d: &mut dyn Draw, ctx: &PaintCtx<'_>, scene: &Scene) {
+    let Some(index) = ctx.canvas.selected_resizable_index() else {
+        return;
+    };
+    let Some(it) = scene.items().get(index) else {
+        return;
+    };
+    let Some(spec) = it.kind.resize_spec() else {
+        return;
+    };
+    let scale = ctx.scale.max(0.1);
+    let accent = ctx.pal.band;
+    let fill_idle = ctx.pal.canvas;
+    let active_corner = ctx
+        .canvas
+        .active_resize_handle()
+        .filter(|(idx, _)| *idx == index)
+        .map(|(_, corner)| corner);
+
+    let r = spec.rect;
+    let outline_w = (1.0 / scale).clamp(0.4, 3.0);
+    let handle_size = (7.0 / scale).clamp(2.5, 18.0);
+    let half = handle_size * 0.5;
+    let handle_stroke = (1.25 / scale).clamp(0.5, 3.5);
+    let corner_radius = (1.5 / scale).clamp(0.4, 4.0);
+    let circle_radius = (3.5 / scale).clamp(1.5, 9.0);
+
+    d.push(it.x, it.y, it.rotation, it.hflip as f64, it.vflip as f64);
+    if spec.show_frame {
+        d.stroke_rect(r.x, r.y, r.w, r.h, accent.fade(0.75), outline_w);
+    }
+
+    for &corner in spec.corners {
+        let pt = spec.handle_local_pos(corner, scale);
+        let is_active = active_corner == Some(corner);
+        let (fill, stroke) = if is_active {
+            (accent, fill_idle)
+        } else {
+            (fill_idle, accent)
+        };
+        if spec.show_frame {
+            d.fill_round_rect(
+                pt.x - half,
+                pt.y - half,
+                handle_size,
+                handle_size,
+                corner_radius,
+                fill,
+            );
+            d.stroke_round_rect(
+                pt.x - half,
+                pt.y - half,
+                handle_size,
+                handle_size,
+                corner_radius,
+                stroke,
+                handle_stroke,
+            );
+        } else {
+            d.fill_circle(pt.x, pt.y, circle_radius, fill);
+            d.stroke_circle(pt.x, pt.y, circle_radius, stroke, handle_stroke);
+        }
+    }
+
+    d.pop();
+}
+
 pub fn paint_board_layout_overlay(d: &mut dyn Draw, ctx: &PaintCtx<'_>, scene: &Scene) {
     let Some(pkg_uid) = ctx.canvas.board_layout_pkg() else {
         return;

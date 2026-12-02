@@ -9,6 +9,7 @@ use crate::canvas::dirty;
 use crate::canvas::events::Change;
 use crate::canvas::scene::Part;
 use crate::canvas::{Canvas, Point, with_pin_id, with_pin_id_idx};
+use crate::components::drawable;
 use crate::components::{ShapeKind, Subcircuit};
 use crate::debug::DebugSession;
 use crate::elements::Kind;
@@ -1318,7 +1319,7 @@ impl Canvas {
                     plots_changed = true;
                 }
 
-                // Compare each schematic scope/LA symbol's own 10-division extract
+                // Compare each schematic scope/LA symbol's own size-matched extract
                 // independently so a changing second scope or blanked channel always
                 // marks its own item dirty even when the first scope is flat.
                 let scope_time_div = self.scope_time_div;
@@ -1333,41 +1334,49 @@ impl Canvas {
                 let mut active_plot_ids = Vec::new();
                 for it in self.scene.items() {
                     let next_buf = match &it.kind {
-                        Part::Oscope(_) => circuit
-                            .instruments
-                            .scopes
-                            .get(&it.id)
-                            .map(|sampler| {
-                                sampler.traces_with_count_edge(
-                                    scope_time_div,
-                                    scope_time_pos,
-                                    scope_trigger,
-                                    scope_trig_level,
-                                    scope_trig_rising,
-                                    &crate::instruments::SCOPE_COLORS,
-                                    None,
-                                    crate::instruments::SCOPE_CANVAS_DISPLAY_N,
-                                    10.0,
-                                )
-                            })
-                            .unwrap_or_else(crate::instruments::empty_scope_traces),
-                        Part::LogicAnalyzer(_) => circuit
-                            .instruments
-                            .las
-                            .get(&it.id)
-                            .map(|sampler| {
-                                sampler.traces_with_count(
-                                    la_time_div,
-                                    la_time_pos,
-                                    la_trigger,
-                                    la_thr,
-                                    &crate::instruments::LA_COLORS,
-                                    Some(la_thr),
-                                    96,
-                                    10.0,
-                                )
-                            })
-                            .unwrap_or_else(crate::instruments::empty_la_traces),
+                        Part::Oscope(osc) => {
+                            let h_divs = drawable::oscope_canvas_h_divs(osc.basic_x, osc.basic_y);
+                            let n = instruments::canvas_scope_display_columns(h_divs);
+                            circuit
+                                .instruments
+                                .scopes
+                                .get(&it.id)
+                                .map(|sampler| {
+                                    sampler.traces_with_count_edge(
+                                        scope_time_div,
+                                        scope_time_pos,
+                                        scope_trigger,
+                                        scope_trig_level,
+                                        scope_trig_rising,
+                                        &instruments::SCOPE_COLORS,
+                                        None,
+                                        n,
+                                        h_divs,
+                                    )
+                                })
+                                .unwrap_or_else(instruments::empty_scope_traces)
+                        }
+                        Part::LogicAnalyzer(la) => {
+                            let h_divs = drawable::la_canvas_h_divs(la.basic_x, la.basic_y);
+                            let n = instruments::canvas_la_display_columns(h_divs);
+                            circuit
+                                .instruments
+                                .las
+                                .get(&it.id)
+                                .map(|sampler| {
+                                    sampler.traces_with_count(
+                                        la_time_div,
+                                        la_time_pos,
+                                        la_trigger,
+                                        la_thr,
+                                        &instruments::LA_COLORS,
+                                        Some(la_thr),
+                                        n,
+                                        h_divs,
+                                    )
+                                })
+                                .unwrap_or_else(instruments::empty_la_traces)
+                        }
                         _ => continue,
                     };
                     active_plot_ids.push(it.id.clone());
@@ -1470,39 +1479,61 @@ impl Canvas {
         &self.scope_traces
     }
 
-    /// Live samples for the on-canvas oscope screen. `None` when this item
-    /// has no sampler (idle / not in the running circuit).
+    /// Live samples for the on-canvas oscope screen, using the same square-cell
+    /// horizontal division span as the expanded oscilloscope window. `None` when
+    /// this item has no sampler (idle / not in the running circuit).
     pub fn live_scope_traces(&self, item_id: &str) -> Option<crate::plot::PlotBuffer> {
         let circuit = self.running.as_ref()?;
         let sampler = circuit.instruments.scopes.get(item_id)?;
+        let (basic_x, basic_y) = self
+            .scene
+            .item_by_id(item_id)
+            .and_then(|it| match &it.kind {
+                Part::Oscope(osc) => Some((osc.basic_x, osc.basic_y)),
+                _ => None,
+            })
+            .unwrap_or((135, 135));
+        let h_divs = drawable::oscope_canvas_h_divs(basic_x, basic_y);
+        let n = instruments::canvas_scope_display_columns(h_divs);
         Some(sampler.traces_with_count_edge(
             self.scope_time_div,
             self.scope_time_pos,
             self.scope_trigger,
             self.scope_trig_level,
             self.scope_trig_rising,
-            &crate::instruments::SCOPE_COLORS,
+            &instruments::SCOPE_COLORS,
             None,
-            crate::instruments::SCOPE_CANVAS_DISPLAY_N,
-            10.0,
+            n,
+            h_divs,
         ))
     }
 
-    /// Live samples for the on-canvas logic analyzer screen. `None` when this item
-    /// has no sampler (idle / not in the running circuit).
+    /// Live samples for the on-canvas logic analyzer screen, using square
+    /// time-column divisions matching the expanded logic-analyzer window. `None`
+    /// when this item has no sampler (idle / not in the running circuit).
     pub fn live_la_traces(&self, item_id: &str) -> Option<crate::plot::PlotBuffer> {
         let circuit = self.running.as_ref()?;
         let sampler = circuit.instruments.las.get(item_id)?;
+        let (basic_x, basic_y) = self
+            .scene
+            .item_by_id(item_id)
+            .and_then(|it| match &it.kind {
+                Part::LogicAnalyzer(la) => Some((la.basic_x, la.basic_y)),
+                _ => None,
+            })
+            .unwrap_or((135, 135));
+        let h_divs = drawable::la_canvas_h_divs(basic_x, basic_y);
+        let n = instruments::canvas_la_display_columns(h_divs);
         let la_thr = 0.5 * (self.la_threshold_r + self.la_threshold_f);
         Some(sampler.traces_with_count(
             self.la_time_div,
             self.la_time_pos,
             self.la_trigger,
             la_thr,
-            &crate::instruments::LA_COLORS,
+            &instruments::LA_COLORS,
             Some(la_thr),
-            96,
-            10.0,
+            n,
+            h_divs,
         ))
     }
 

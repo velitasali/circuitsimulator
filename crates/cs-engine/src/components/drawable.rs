@@ -1,5 +1,6 @@
 //! Per-component visual rendering trait.
 
+use super::{ResizeAnchor, ResizeCorner, ResizeSpec};
 use crate::canvas::draw::{Align, Color, Draw, PaintCtx, Palette, parse_hex};
 use crate::canvas::{ImageBuf, Rect};
 use crate::plot::{Channel, PlotBuffer};
@@ -289,6 +290,52 @@ pub fn plot_layout(basic_x: i32, basic_y: i32) -> PlotLayout {
     }
 }
 
+/// Scene-unit width of one horizontal division on the on-canvas oscilloscope
+/// symbol. Matches 10 divisions across the default `135×135` inner screen
+/// (`122 / 10 = 12.2`), keeping graticule cells square at any `Basic_X × Basic_Y`.
+pub const SCOPE_CANVAS_DIV_PX: f64 = 12.2;
+
+/// Horizontal divisions shown on an on-canvas oscilloscope of size `(basic_x, basic_y)`.
+pub fn oscope_canvas_h_divs(basic_x: i32, basic_y: i32) -> f64 {
+    let (_, _, w, _) = plot_layout(basic_x, basic_y).inner;
+    (w / SCOPE_CANVAS_DIV_PX).max(0.25)
+}
+
+/// Horizontal divisions shown on an on-canvas logic analyzer of size `(basic_x, basic_y)`.
+/// Eight rows fill the inner height and time columns stay square, matching the LA window.
+pub fn la_canvas_h_divs(basic_x: i32, basic_y: i32) -> f64 {
+    let (_, _, w, h) = plot_layout(basic_x, basic_y).inner;
+    crate::instruments::la_h_divs(w, h)
+}
+
+/// Interactive resize spec for on-canvas plot instruments (`Oscope`, `LogicAnalyzer`).
+/// Pins stay fixed on the left edge (`x = -80`), so only the right-side corners resize.
+/// Both axes resize freely like the expanded instrument windows; holding `Shift`
+/// locks the inner screen aspect ratio (`chassis - (83, 16)`).
+pub fn plot_resize_spec(basic_x: i32, basic_y: i32) -> ResizeSpec {
+    ResizeSpec {
+        rect: plot_layout(basic_x, basic_y).chassis,
+        corners: &ResizeCorner::RIGHT,
+        min_size: (99.0, 144.0),
+        max_size: (10_078.0, 10_009.0),
+        fixed_inset: (83.0, 16.0),
+        lock_aspect_default: false,
+        show_frame: false,
+        anchor: ResizeAnchor::FixedOrigin {
+            sym_x: false,
+            sym_y: true,
+        },
+        structural: false,
+    }
+}
+
+/// Convert a resized plot chassis `(w, h)` back into `(Basic_X, Basic_Y)`.
+pub fn plot_basic_from_chassis(w: f64, h: f64) -> (i32, i32) {
+    let basic_x = (w - 78.0).round().clamp(21.0, 10_000.0) as i32;
+    let basic_y = (h - 9.0).round().clamp(135.0, 10_000.0) as i32;
+    (basic_x, basic_y)
+}
+
 /// Chassis, labels, screen and reticle. `traces` are live samples (sim);
 /// `None` leaves the screen empty. Frequency text is overlaid, not cached.
 #[allow(clippy::too_many_arguments)]
@@ -404,7 +451,7 @@ fn scope_screen_width(zoom: f64, css_px: f64) -> f64 {
 
 fn paint_oscope_reticle(d: &mut dyn Draw, inner: (f64, f64, f64, f64), tracks: i32, zoom: f64) {
     let px = 1.0 / zoom.max(0.1);
-    paint_scope_grid(
+    paint_scope_window_grid(
         d,
         inner,
         tracks,
@@ -412,6 +459,7 @@ fn paint_oscope_reticle(d: &mut dyn Draw, inner: (f64, f64, f64, f64), tracks: i
         scope_color(ColorId::ScopeSymbolAccent),
         px,
         1.5,
+        SCOPE_CANVAS_DIV_PX,
     );
 }
 
@@ -454,77 +502,11 @@ fn scope_track_count(tracks: i32) -> usize {
     }
 }
 
-/// Vertical division height in the expanded oscilloscope window. Scaling by
-/// `1 / tracks` keeps the same number of vertical divisions per track across
-/// 1-, 2-, and 4-track modes, matching the on-canvas oscilloscope symbol.
+/// Vertical division height in the oscilloscope screen. Scaling by `1 / tracks`
+/// keeps the same number of vertical divisions per track across 1-, 2-, and
+/// 4-track modes.
 fn scope_v_div_px(cell: f64, tracks: i32) -> f64 {
     cell / scope_track_count(tracks) as f64
-}
-
-/// Graticule in `rect` = `(x, y, w, h)`. `px` scales line widths. `tick` is the
-/// crosshair tick length in the same units as `rect`.
-fn paint_scope_grid(
-    d: &mut dyn Draw,
-    rect: (f64, f64, f64, f64),
-    tracks: i32,
-    grid: Color,
-    accent: Color,
-    px: f64,
-    tick: f64,
-) {
-    let (x0, y0, w, h) = rect;
-    if w <= 1.0 || h <= 1.0 {
-        return;
-    }
-    let end_x = x0 + w;
-    let end_y = y0 + h;
-    let h_center = x0 + w * 0.5;
-    let num_tracks = scope_track_count(tracks);
-    let v_divs = 10 * num_tracks;
-    let mut centers = [0.0; 4];
-    for t in 0..num_tracks {
-        centers[t] = y0 + (t as f64 + 0.5) * h / (num_tracks as f64);
-    }
-    let track_centers = &centers[..num_tracks];
-
-    for gy in 1..v_divs {
-        let y = y0 + h * (gy as f64) / (v_divs as f64);
-        let is_center = track_centers.iter().any(|&tc| (y - tc).abs() < 0.5);
-        let is_boundary = num_tracks > 1 && gy % 10 == 0;
-        let c = if is_center || is_boundary {
-            accent
-        } else {
-            grid
-        };
-        let lw = px * if is_center || is_boundary { 1.2 } else { 0.75 };
-        d.line(x0, y, end_x, y, c, lw);
-    }
-    for gx in 1..10 {
-        let x = x0 + w * (gx as f64) / 10.0;
-        let is_center = (x - h_center).abs() < 0.5;
-        let c = if is_center { accent } else { grid };
-        let lw = px * if is_center { 1.2 } else { 0.75 };
-        d.line(x, y0, x, end_y, c, lw);
-    }
-
-    let tick_w = px * 0.75;
-    for &tc in track_centers {
-        for tx in 0..=50 {
-            let x = x0 + w * (tx as f64) / 50.0;
-            d.line(x, tc - tick, x, tc + tick, accent, tick_w);
-        }
-    }
-    let ym = if num_tracks == 1 {
-        50
-    } else if num_tracks == 2 {
-        40
-    } else {
-        20
-    };
-    for ty in 0..=ym {
-        let y = y0 + h * (ty as f64) / (ym as f64);
-        d.line(h_center - tick, y, h_center + tick, y, accent, tick_w);
-    }
 }
 
 /// `(fraction, value)` vertices the stroke actually draws. Timed `plot` points
@@ -581,7 +563,7 @@ fn paint_oscope_waves(
     hidden: &[bool; 4],
     zoom: f64,
 ) {
-    let track_h = rect.3 / scope_track_count(tracks) as f64;
+    let v_cell = scope_v_div_px(SCOPE_CANVAS_DIV_PX, tracks);
     paint_scope_waves(
         d,
         rect,
@@ -591,7 +573,7 @@ fn paint_oscope_waves(
         tracks,
         hidden,
         1.0 / zoom.max(0.1),
-        track_h / 10.0,
+        v_cell,
         false,
     );
 }
@@ -825,24 +807,6 @@ pub fn paint_scope_screen(
     paint_scope_waves(
         d, rect, traces, volt_divs, volt_pos, tracks, hidden, px, v_cell, true,
     );
-}
-
-/// Eight-row, ten-column graticule in `rect` = `(x, y, w, h)`.
-fn paint_la_grid(d: &mut dyn Draw, rect: (f64, f64, f64, f64), grid: Color, grid_w: f64) {
-    let (x0, y0, w, h) = rect;
-    if w <= 1.0 || h <= 1.0 {
-        return;
-    }
-    let end_x = x0 + w;
-    let end_y = y0 + h;
-    for gy in 1..8 {
-        let y = y0 + h * (gy as f64) / 8.0;
-        d.line(x0, y, end_x, y, grid, grid_w);
-    }
-    for gx in 1..10 {
-        let x = x0 + w * (gx as f64) / 10.0;
-        d.line(x, y0, x, end_y, grid, grid_w);
-    }
 }
 
 /// Digital traces in `rect`. `inset` is the gap from a row edge to the high or low level.
@@ -1185,7 +1149,7 @@ pub fn paint_lanalizer(
     );
 
     let inner = layout.inner;
-    paint_la_grid(
+    paint_la_window_grid(
         d,
         inner,
         scope_color(ColorId::ScopeSymbolGrid),

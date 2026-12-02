@@ -4080,3 +4080,346 @@ fn single_selected_uid_and_auto_open_guard() {
         "Docked properties inspector should keep showing the selected item even when scrolled off-screen"
     );
 }
+
+#[test]
+fn corner_resize_rectangle_anchors_opposite_corner_and_undoes() {
+    let mut c = Canvas::empty();
+    c.set_view_size(800.0, 600.0);
+    c.scene.add_shape("Rectangle", 100.0, 100.0);
+    c.select_only(0);
+    assert_eq!(c.selected_resizable_index(), Some(0));
+
+    // Default Rectangle (border=2) uses floating circle handles (no extra frame).
+    let spec = c.scene().items()[0].kind.resize_spec().unwrap();
+    assert!(!spec.show_frame);
+    let handle_scene = c.scene().items()[0]
+        .map_local(spec.handle_local_pos(ResizeCorner::BottomRight, c.viewport().zoom()));
+    let br = item_of(&c, handle_scene);
+    c.mouse_move(br.x, br.y, 0, 0);
+    assert_eq!(c.cursor(), CursorKind::SizeFDiag);
+    assert_eq!(
+        c.active_resize_handle(),
+        Some((0, ResizeCorner::BottomRight))
+    );
+
+    c.mouse_press(BUTTON_LEFT, br.x, br.y, 0);
+    let br_moved = item_of(&c, Point::new(handle_scene.x + 20.0, handle_scene.y + 10.0));
+    let move_ch = c.mouse_move(br_moved.x, br_moved.y, BUTTON_LEFT, 0);
+    assert!(
+        move_ch.prop_values,
+        "resizing must emit lightweight prop_values update live during drag"
+    );
+    assert!(!move_ch.props);
+    let ch = c.mouse_release(BUTTON_LEFT, br_moved.x, br_moved.y, 0);
+    assert!(ch.history);
+    assert!(ch.items);
+    assert!(ch.prop_values);
+
+    let it = &c.scene().items()[0];
+    let Part::Shape(s) = &it.kind else {
+        panic!("expected shape");
+    };
+    assert!((s.width - 70.0).abs() < 1e-6);
+    assert!((s.height - 40.0).abs() < 1e-6);
+    // Opposite corner (TopLeft) stays pinned at (75, 85) -> center is (110, 105).
+    assert!((it.x - 110.0).abs() < 1e-6);
+    assert!((it.y - 105.0).abs() < 1e-6);
+
+    // Undo restores original size and center; redo reapplies.
+    c.undo();
+    let it = &c.scene().items()[0];
+    let Part::Shape(s) = &it.kind else {
+        panic!("expected shape");
+    };
+    assert!((s.width - 50.0).abs() < 1e-6);
+    assert!((s.height - 30.0).abs() < 1e-6);
+    assert!((it.x - 100.0).abs() < 1e-6);
+    assert!((it.y - 100.0).abs() < 1e-6);
+
+    c.redo();
+    let it = &c.scene().items()[0];
+    let Part::Shape(s) = &it.kind else {
+        panic!("expected shape");
+    };
+    assert!((s.width - 70.0).abs() < 1e-6);
+    assert!((s.height - 40.0).abs() < 1e-6);
+    assert!((it.x - 110.0).abs() < 1e-6);
+    assert!((it.y - 105.0).abs() < 1e-6);
+}
+
+#[test]
+fn corner_resize_image_locks_aspect_by_default_and_shift_unlocks() {
+    let mut c = Canvas::empty();
+    c.set_view_size(800.0, 600.0);
+    let id = c.scene.add_shape("Image", 0.0, 0.0);
+    c.set_prop_text_for(&id, "H_size".into(), "120".into());
+    c.set_prop_text_for(&id, "V_size".into(), "60".into());
+    c.select_only(0);
+
+    // Borderless Image draws a selection frame with square handles directly on corners.
+    let spec = c.scene().items()[0].kind.resize_spec().unwrap();
+    assert!(spec.show_frame);
+
+    // 120x60 (2:1) centered at (0, 0) -> BR is at (60, 30).
+    let br = item_of(&c, Point::new(60.0, 30.0));
+    c.mouse_press(BUTTON_LEFT, br.x, br.y, 0);
+    // Drag non-proportionally without Shift -> aspect ratio stays 2:1.
+    let target = item_of(&c, Point::new(120.0, 30.0));
+    c.mouse_move(target.x, target.y, BUTTON_LEFT, 0);
+    c.mouse_release(BUTTON_LEFT, target.x, target.y, 0);
+
+    let Part::Shape(s) = &c.scene().items()[0].kind else {
+        panic!("expected image shape");
+    };
+    let ratio = s.width / s.height;
+    assert!(
+        (ratio - 2.0).abs() < 0.05,
+        "expected ~2:1 aspect ratio, got {}x{} ({})",
+        s.width,
+        s.height,
+        ratio
+    );
+
+    // Now drag with Shift held -> unlocks aspect ratio for free resize.
+    let it = &c.scene().items()[0];
+    let spec = it.kind.resize_spec().unwrap();
+    let br_scene =
+        it.map_local(spec.handle_local_pos(ResizeCorner::BottomRight, c.viewport().zoom()));
+    let br_item = item_of(&c, br_scene);
+    c.mouse_press(BUTTON_LEFT, br_item.x, br_item.y, MOD_SHIFT);
+    let free_target = item_of(&c, Point::new(br_scene.x + 50.0, br_scene.y));
+    c.mouse_move(free_target.x, free_target.y, BUTTON_LEFT, MOD_SHIFT);
+    c.mouse_release(BUTTON_LEFT, free_target.x, free_target.y, MOD_SHIFT);
+
+    let Part::Shape(s2) = &c.scene().items()[0].kind else {
+        panic!("expected image shape");
+    };
+    assert!(
+        (s2.width / s2.height) > 2.2,
+        "expected Shift to unlock aspect ratio, got {}x{}",
+        s2.width,
+        s2.height
+    );
+}
+
+#[test]
+fn corner_resize_ctrl_snaps_to_8px_grid() {
+    let mut c = Canvas::empty();
+    c.set_view_size(800.0, 600.0);
+    let id = c.scene.add_shape("Rectangle", 0.0, 0.0);
+    c.set_prop_text_for(&id, "H_size".into(), "64".into());
+    c.set_prop_text_for(&id, "V_size".into(), "48".into());
+    c.select_only(0);
+
+    // 64x48 centered at (0, 0) -> TL=(-32, -24), BR=(32, 24).
+    let spec = c.scene().items()[0].kind.resize_spec().unwrap();
+    let handle_scene = c.scene().items()[0]
+        .map_local(spec.handle_local_pos(ResizeCorner::BottomRight, c.viewport().zoom()));
+    let br = item_of(&c, handle_scene);
+    c.mouse_press(BUTTON_LEFT, br.x, br.y, MOD_CTRL);
+    // Drag handle by (+11, +11) -> raw corner (43, 35) snaps to (40, 32) -> 72x56.
+    let target = item_of(&c, Point::new(handle_scene.x + 11.0, handle_scene.y + 11.0));
+    c.mouse_move(target.x, target.y, BUTTON_LEFT, MOD_CTRL);
+    c.mouse_release(BUTTON_LEFT, target.x, target.y, MOD_CTRL);
+
+    let Part::Shape(s) = &c.scene().items()[0].kind else {
+        panic!("expected shape");
+    };
+    assert!((s.width - 72.0).abs() < 1e-6);
+    assert!((s.height - 56.0).abs() < 1e-6);
+}
+
+#[test]
+fn corner_resize_rotated_and_flipped_cursor_and_anchor() {
+    let mut c = Canvas::empty();
+    c.set_view_size(800.0, 600.0);
+    c.scene.add_shape("Rectangle", 100.0, 100.0);
+    c.select_only(0);
+    c.scene.rotate_selected(90.0);
+
+    let it = &c.scene().items()[0];
+    let spec = it.kind.resize_spec().unwrap();
+    let tl_handle = it.map_local(spec.handle_local_pos(ResizeCorner::TopLeft, c.viewport().zoom()));
+    let br_scene_before = it.map_local(ResizeCorner::BottomRight.point_on(spec.rect));
+
+    // After 90 deg CW rotation, local TopLeft is visually TopRight -> SizeBDiag.
+    let tl_item = item_of(&c, tl_handle);
+    c.mouse_move(tl_item.x, tl_item.y, 0, 0);
+    assert_eq!(c.cursor(), CursorKind::SizeBDiag);
+
+    // Drag local TopLeft outward by (+10, -20) in scene space.
+    c.mouse_press(BUTTON_LEFT, tl_item.x, tl_item.y, 0);
+    let moved = item_of(&c, Point::new(tl_handle.x + 10.0, tl_handle.y - 20.0));
+    c.mouse_move(moved.x, moved.y, BUTTON_LEFT, 0);
+    c.mouse_release(BUTTON_LEFT, moved.x, moved.y, 0);
+
+    let it = &c.scene().items()[0];
+    let spec_after = it.kind.resize_spec().unwrap();
+    let br_scene_after = it.map_local(ResizeCorner::BottomRight.point_on(spec_after.rect));
+    assert!(
+        br_scene_before.distance(br_scene_after) < 1e-6,
+        "opposite corner must stay fixed when resizing rotated shape: before={br_scene_before:?} after={br_scene_after:?}"
+    );
+}
+
+#[test]
+fn corner_resize_escape_reverts_without_undo_entry() {
+    let mut c = Canvas::empty();
+    c.set_view_size(800.0, 600.0);
+    c.scene.add_shape("Rectangle", 100.0, 100.0);
+    c.select_only(0);
+    assert!(!c.can_undo());
+
+    let spec = c.scene().items()[0].kind.resize_spec().unwrap();
+    let handle_scene = c.scene().items()[0]
+        .map_local(spec.handle_local_pos(ResizeCorner::BottomRight, c.viewport().zoom()));
+    let br = item_of(&c, handle_scene);
+    c.mouse_press(BUTTON_LEFT, br.x, br.y, 0);
+    let moved = item_of(&c, Point::new(handle_scene.x + 40.0, handle_scene.y + 40.0));
+    c.mouse_move(moved.x, moved.y, BUTTON_LEFT, 0);
+    let esc_ch = c.key_press(KEY_ESCAPE, 0);
+    assert!(esc_ch.prop_values);
+
+    assert!(!c.can_undo());
+    let it = &c.scene().items()[0];
+    assert!(it.selected);
+    let Part::Shape(s) = &it.kind else {
+        panic!("expected shape");
+    };
+    assert!((s.width - 50.0).abs() < 1e-6);
+    assert!((s.height - 30.0).abs() < 1e-6);
+    assert!((it.x - 100.0).abs() < 1e-6);
+    assert!((it.y - 100.0).abs() < 1e-6);
+}
+
+#[test]
+fn corner_resize_oscope_la_and_touchpad_keep_origin_and_pins_fixed() {
+    // 1. Oscope: free-resizes Basic_X / Basic_Y by default (like the expanded
+    //    scope window, adding time/voltage divisions with square cells), Shift
+    //    locks the inner screen aspect ratio, left corners have no handle, and
+    //    origin stays fixed.
+    let mut c = Canvas::empty();
+    c.set_view_size(800.0, 600.0);
+    c.scene.add_oscope(0.0, 0.0);
+    c.select_only(0);
+    let spec = c.scene().items()[0].kind.resize_spec().unwrap();
+    assert!(!spec.show_frame);
+    let tl_item = item_of(&c, ResizeCorner::TopLeft.point_on(spec.rect));
+    c.mouse_move(tl_item.x, tl_item.y, 0, 0);
+    assert_eq!(c.active_resize_handle(), None);
+
+    // Free drag without Shift widens Basic_X independently and increases h_divs.
+    let br_handle = spec.handle_local_pos(ResizeCorner::BottomRight, c.viewport().zoom());
+    let br_item = item_of(&c, br_handle);
+    c.mouse_press(BUTTON_LEFT, br_item.x, br_item.y, 0);
+    let target = item_of(&c, Point::new(br_handle.x + 122.0, br_handle.y));
+    c.mouse_move(target.x, target.y, BUTTON_LEFT, 0);
+    c.mouse_release(BUTTON_LEFT, target.x, target.y, 0);
+
+    let it = &c.scene().items()[0];
+    assert_eq!(it.position(), Point::zero());
+    let Part::Oscope(osc) = &it.kind else {
+        panic!("expected oscope");
+    };
+    assert_eq!(osc.basic_x, 257);
+    assert_eq!(osc.basic_y, 135);
+    assert!(
+        (crate::components::drawable::oscope_canvas_h_divs(osc.basic_x, osc.basic_y) - 20.0).abs()
+            < 1e-6,
+        "widening oscope by 122px should show 20 square time divisions"
+    );
+
+    // Drag with Shift held locks the inner screen aspect ratio (excluding 83x16 chrome).
+    let spec2 = c.scene().items()[0].kind.resize_spec().unwrap();
+    let ratio_before = (osc.basic_x - 5) as f64 / (osc.basic_y - 7) as f64;
+    let br_handle2 = spec2.handle_local_pos(ResizeCorner::BottomRight, c.viewport().zoom());
+    let br_item2 = item_of(&c, br_handle2);
+    c.mouse_press(BUTTON_LEFT, br_item2.x, br_item2.y, MOD_SHIFT);
+    let target2 = item_of(&c, Point::new(br_handle2.x + 100.0, br_handle2.y + 40.0));
+    c.mouse_move(target2.x, target2.y, BUTTON_LEFT, MOD_SHIFT);
+    c.mouse_release(BUTTON_LEFT, target2.x, target2.y, MOD_SHIFT);
+    let Part::Oscope(osc2) = &c.scene().items()[0].kind else {
+        panic!("expected oscope");
+    };
+    let ratio_after = (osc2.basic_x - 5) as f64 / (osc2.basic_y - 7) as f64;
+    assert!(
+        (ratio_after - ratio_before).abs() < 0.03,
+        "Shift-drag should preserve oscope inner screen aspect ratio: before={ratio_before:.3} after={ratio_after:.3}"
+    );
+
+    // 2. LogicAnalyzer: free-resizes Basic_X / Basic_Y and updates square-column h_divs.
+    let mut c = Canvas::empty();
+    c.set_view_size(800.0, 600.0);
+    c.scene.add_lanalizer(0.0, 0.0);
+    c.select_only(0);
+    let spec = c.scene().items()[0].kind.resize_spec().unwrap();
+    assert!(!spec.show_frame);
+    let base_la_divs = crate::components::drawable::la_canvas_h_divs(135, 135);
+    let tr_handle = spec.handle_local_pos(ResizeCorner::TopRight, c.viewport().zoom());
+    let tr_item = item_of(&c, tr_handle);
+    c.mouse_press(BUTTON_LEFT, tr_item.x, tr_item.y, 0);
+    let target = item_of(&c, Point::new(tr_handle.x + 122.0, tr_handle.y));
+    c.mouse_move(target.x, target.y, BUTTON_LEFT, 0);
+    c.mouse_release(BUTTON_LEFT, target.x, target.y, 0);
+
+    let it = &c.scene().items()[0];
+    assert_eq!(it.position(), Point::zero());
+    let Part::LogicAnalyzer(la) = &it.kind else {
+        panic!("expected logic analyzer");
+    };
+    assert_eq!(la.basic_x, 257);
+    assert_eq!(la.basic_y, 135);
+    let wider_la_divs = crate::components::drawable::la_canvas_h_divs(la.basic_x, la.basic_y);
+    assert!(
+        (wider_la_divs - base_la_divs * 2.0).abs() < 1e-6,
+        "doubling LA inner width at same height should double square time columns"
+    );
+
+    // 3. TouchPad: top floating-circle corners resize Width/Height instead of touch interaction.
+    let mut c = Canvas::empty();
+    c.set_view_size(800.0, 600.0);
+    c.scene.add_touchpad(0.0, 0.0);
+    c.select_only(0);
+    let spec = c.scene().items()[0].kind.resize_spec().unwrap();
+    assert!(!spec.show_frame);
+    let tr_handle = spec.handle_local_pos(ResizeCorner::TopRight, c.viewport().zoom());
+    let tr_item = item_of(&c, tr_handle);
+    c.mouse_press(BUTTON_LEFT, tr_item.x, tr_item.y, 0);
+    let target = item_of(&c, Point::new(tr_handle.x + 20.0, tr_handle.y - 30.0));
+    c.mouse_move(target.x, target.y, BUTTON_LEFT, 0);
+    c.mouse_release(BUTTON_LEFT, target.x, target.y, 0);
+
+    let it = &c.scene().items()[0];
+    assert_eq!(it.position(), Point::zero());
+    let Part::TouchPad(tp) = &it.kind else {
+        panic!("expected touchpad");
+    };
+    assert_eq!(tp.width, 280);
+    assert_eq!(tp.height, 350);
+    assert_eq!(tp.x_pos, -1);
+    assert_eq!(tp.y_pos, -1);
+}
+
+#[test]
+fn corner_resize_guards_text_multi_select_and_low_zoom_dirty_rect() {
+    let mut c = Canvas::empty();
+    c.set_view_size(800.0, 600.0);
+    c.scene.add_shape("Text", 0.0, 0.0);
+    c.scene.add_shape("Rectangle", 100.0, 0.0);
+    c.scene.add_shape("Ellipse", 200.0, 0.0);
+
+    // Text shape is not corner-resizable.
+    c.select_only(0);
+    assert_eq!(c.selected_resizable_index(), None);
+
+    // Multi-selection disables corner handles.
+    c.select_all();
+    assert_eq!(c.selected_resizable_index(), None);
+
+    // Low-zoom dirty rect expands beyond 8px pad to cover screen-space handles.
+    let rect_item = &c.scene().items()[1];
+    let dirty_normal = dirty::item_dirty_rect_at_zoom(rect_item, 1.0);
+    let dirty_zoomed_out = dirty::item_dirty_rect_at_zoom(rect_item, 0.2);
+    assert!(dirty_zoomed_out.w > dirty_normal.w + 10.0);
+    assert!(dirty_zoomed_out.h > dirty_normal.h + 10.0);
+}

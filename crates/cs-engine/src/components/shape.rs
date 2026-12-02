@@ -9,7 +9,7 @@ use super::drawable::Drawable;
 use super::props::{
     PropDef, PropError, PropValue, expect_bool, expect_float, expect_int, expect_string,
 };
-use super::{CompPin, Component, Stampable};
+use super::{CompPin, Component, ResizeAnchor, ResizeCorner, ResizeSpec, Stampable};
 use crate::canvas::ImageBuf;
 use crate::canvas::Rect;
 use crate::canvas::draw::{Align, Draw, PaintCtx, TextStyle, is_monospace_family, parse_hex};
@@ -955,6 +955,42 @@ impl Component for Shape {
         } else {
             b
         }
+    }
+
+    fn resize_spec(&self) -> Option<ResizeSpec> {
+        if self.shape_kind == ShapeKind::Text {
+            return None;
+        }
+        let show_frame = self.border == 0
+            && matches!(
+                self.shape_kind,
+                ShapeKind::Image | ShapeKind::Rectangle | ShapeKind::Rounded | ShapeKind::Ellipse
+            );
+        Some(ResizeSpec {
+            rect: self.body(),
+            corners: &ResizeCorner::ALL,
+            min_size: (4.0, 4.0),
+            max_size: (MAX_SIZE, MAX_SIZE),
+            fixed_inset: (0.0, 0.0),
+            lock_aspect_default: self.shape_kind == ShapeKind::Image,
+            show_frame,
+            anchor: ResizeAnchor::OppositeCorner,
+            structural: false,
+        })
+    }
+
+    fn apply_resize(&mut self, w: f64, h: f64) -> bool {
+        if self.shape_kind == ShapeKind::Text {
+            return false;
+        }
+        let nw = w.clamp(MIN_SIZE, MAX_SIZE);
+        let nh = h.clamp(MIN_SIZE, MAX_SIZE);
+        if (self.width - nw).abs() < 1e-6 && (self.height - nh).abs() < 1e-6 {
+            return false;
+        }
+        self.width = nw;
+        self.height = nh;
+        true
     }
 }
 

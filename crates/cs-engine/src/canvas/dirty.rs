@@ -77,9 +77,10 @@ impl DirtySet {
         }
         let mut rects = Vec::with_capacity(self.items.len() + self.wires.len() + self.rects.len());
         rects.extend_from_slice(&self.rects);
+        let zoom = canvas.viewport().zoom();
         for id in &self.items {
             if let Some(it) = canvas.scene().item_by_id(id) {
-                rects.push(item_dirty_rect(it));
+                rects.push(item_dirty_rect_at_zoom(it, zoom));
             }
         }
         for id in &self.wires {
@@ -91,9 +92,15 @@ impl DirtySet {
     }
 }
 
-/// Scene-space patch for `it`, including glow / horn overflow from
-/// `visual_rect`, labels, and a few pixels of AA pad.
+/// Scene-space patch for `it` at 1× zoom (convenience wrapper for tests).
+#[cfg(test)]
 pub fn item_dirty_rect(it: &Item) -> Rect {
+    item_dirty_rect_at_zoom(it, 1.0)
+}
+
+/// Scene-space patch for `it`, including glow / horn overflow from
+/// `visual_rect`, labels, AA pad, and zoom-invariant corner resize handles.
+pub fn item_dirty_rect_at_zoom(it: &Item, zoom: f64) -> Rect {
     let mut r = it.total_bounding_rect();
     if it.show_id && !it.label.is_empty() {
         let (lx, ly) = it.label_pos();
@@ -132,7 +139,12 @@ pub fn item_dirty_rect(it: &Item) -> Rect {
             }
         }
     }
-    r.adjust(-8.0, -8.0, 8.0, 8.0)
+    let pad = if it.kind.resize_spec().is_some() {
+        (15.0 / zoom.max(0.1)).clamp(12.0, 32.0)
+    } else {
+        8.0
+    };
+    r.adjust(-pad, -pad, pad, pad)
 }
 
 pub fn wire_dirty_rect(w: &Wire) -> Rect {
@@ -141,8 +153,9 @@ pub fn wire_dirty_rect(w: &Wire) -> Rect {
 
 impl Canvas {
     pub(crate) fn dirty_item_now(&mut self, id: &str) {
+        let zoom = self.viewport.zoom();
         if let Some(it) = self.scene.item_by_id(id) {
-            self.dirty.mark_rect(item_dirty_rect(it));
+            self.dirty.mark_rect(item_dirty_rect_at_zoom(it, zoom));
         }
         self.dirty.mark_item(id);
     }

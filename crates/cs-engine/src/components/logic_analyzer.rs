@@ -1,11 +1,13 @@
 //! 8-channel digital logic analyzer.
 
 use super::component;
-use super::drawable::{Drawable, paint_lanalizer, plot_layout};
+use super::drawable::{
+    Drawable, paint_lanalizer, plot_basic_from_chassis, plot_layout, plot_resize_spec,
+};
 use super::props::{
     PropDef, PropError, PropValue, expect_bool, expect_float, expect_int, expect_string,
 };
-use super::{CompPin, Component, PropGroup, Stampable};
+use super::{CompPin, Component, PropGroup, ResizeSpec, Stampable};
 use crate::canvas::PinDirection;
 use crate::canvas::PinGeom;
 use crate::canvas::Rect;
@@ -418,6 +420,20 @@ impl Component for LogicAnalyzer {
 
     fn body(&self) -> Rect {
         plot_layout(self.basic_x, self.basic_y).chassis
+    }
+
+    fn resize_spec(&self) -> Option<ResizeSpec> {
+        Some(plot_resize_spec(self.basic_x, self.basic_y))
+    }
+
+    fn apply_resize(&mut self, w: f64, h: f64) -> bool {
+        let (nx, ny) = plot_basic_from_chassis(w, h);
+        if self.basic_x == nx && self.basic_y == ny {
+            return false;
+        }
+        self.basic_x = nx;
+        self.basic_y = ny;
+        true
     }
 
     fn prop_groups(&self) -> Vec<PropGroup> {

@@ -151,8 +151,9 @@ pub use change::{ComponentChange, ViewUpdate};
 pub use clock::Clock;
 pub use comparator::Comparator;
 pub use component::{
-    CompPin, Component, DialState, Dialed, PinDirection, PropGroup, PropRow, Stampable,
-    TwoTerminal, group_rows_by, key_char_matches, key_prop_matches, prop_group,
+    CompPin, Component, DialState, Dialed, PinDirection, PropGroup, PropRow, ResizeAnchor,
+    ResizeCorner, ResizeSpec, Stampable, TwoTerminal, group_rows_by, key_char_matches,
+    key_prop_matches, prop_group,
 };
 pub use counter::Counter;
 pub use csource::Csource;
@@ -742,6 +743,14 @@ impl Part {
 
     pub fn visual_rect(&self) -> Rect {
         each_migrated!(self, |p| p.visual_rect())
+    }
+
+    pub fn resize_spec(&self) -> Option<ResizeSpec> {
+        each_migrated!(self, |p| p.resize_spec())
+    }
+
+    pub fn apply_resize(&mut self, w: f64, h: f64) -> bool {
+        each_migrated_mut!(self, |p| p.apply_resize(w, h))
     }
 
     pub fn package(&self) -> Option<&crate::package::Package> {

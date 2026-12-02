@@ -137,6 +137,23 @@ Item {
             hoverCloseTimer.restart()
     }
 
+    function restoreCanvasFocusIfUnfocused(): void {
+        if ( !root.hostWindow || !root.hostWindow.active )
+            return
+        if ( CommandCenter.visible || TabSwitcher.visible
+             || UiUtils.hasModalOverlay( root.Overlay.overlay, null ) )
+            return
+        const focusItem = root.hostWindow.activeFocusItem
+        if ( focusItem === null
+             || focusItem === root.hostWindow.contentItem
+             || focusItem === root.parent
+             || focusItem === root ) {
+            const canvasItem = canvasLoader.item as Item
+            if ( canvasItem )
+                canvasItem.forceActiveFocus()
+        }
+    }
+
     Timer {
         id: hoverCloseTimer
         interval: 90
@@ -376,6 +393,7 @@ Item {
                 } else {
                     shell.animProgress = 0.0
                 }
+                Qt.callLater( root.restoreCanvasFocusIfUnfocused )
             }
         }
 

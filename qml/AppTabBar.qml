@@ -12,6 +12,11 @@ Flickable {
 
     property int currentIndex: -1
     property bool centered: false
+    // Scope for blurring an active input when switching tabs so programmatic
+    // tab updates or tabs inside a shared-window overlay never clear focus
+    // outside this tab bar's panel (e.g. CircuitView).
+    property Item focusContainer: parent
+    property bool _syncingTabs: false
 
     default property alias contentData: row.data
 
@@ -119,39 +124,56 @@ Flickable {
         }
     }
 
+    function isDescendant( item: Item, ancestor: Item ): bool {
+        if ( !item || !ancestor ) return false
+        let cur = item
+        while ( cur ) {
+            if ( cur === ancestor ) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
     // Synchronizes checked state of tab buttons with currentIndex whenever tabs
     // are added, removed, or refreshed (e.g. dynamic Repeater in editorpanel.qml).
     // Using callLater prevents premature index resets while delegates are
     // incrementally created.
     function syncTabs(): void {
-        const count = buttonCount()
-        if ( count === 0 ) {
-            if ( currentIndex !== -1 ) currentIndex = -1
-            return
-        }
+        _syncingTabs = true
+        try {
+            const count = buttonCount()
+            if ( count === 0 ) {
+                if ( currentIndex !== -1 ) currentIndex = -1
+                return
+            }
 
-        let targetIndex = currentIndex
-        if ( targetIndex < 0 || targetIndex >= count ) {
-            targetIndex = Math.max( 0, Math.min( targetIndex, count - 1 ) )
-        }
+            let targetIndex = currentIndex
+            if ( targetIndex < 0 || targetIndex >= count ) {
+                targetIndex = Math.max( 0, Math.min( targetIndex, count - 1 ) )
+            }
 
-        if ( currentIndex !== targetIndex ) {
-            currentIndex = targetIndex
-        }
+            if ( currentIndex !== targetIndex ) {
+                currentIndex = targetIndex
+            }
 
-        for ( let i = 0; i < count; i++ ) {
-            const btn = buttonAt( i )
-            if ( btn ) btn.checked = ( i === targetIndex )
+            for ( let i = 0; i < count; i++ ) {
+                const btn = buttonAt( i )
+                if ( btn ) btn.checked = ( i === targetIndex )
+            }
+            const activeBtn = buttonAt( targetIndex )
+            if ( activeBtn ) ensureVisible( activeBtn )
+            Qt.callLater( ensureVisibleCurrent )
+        } finally {
+            _syncingTabs = false
         }
-        const activeBtn = buttonAt( targetIndex )
-        if ( activeBtn ) ensureVisible( activeBtn )
-        Qt.callLater( ensureVisibleCurrent )
     }
 
     onCurrentIndexChanged: {
-        const focusItem = Window.window ? Window.window.activeFocusItem : null
-        if (focusItem) {
-            focusItem.focus = false
+        if ( !_syncingTabs && focusContainer ) {
+            const focusItem = Window.window ? Window.window.activeFocusItem : null
+            if ( focusItem && isDescendant( focusItem, focusContainer ) ) {
+                focusItem.focus = false
+            }
         }
         const count = buttonCount()
         for ( let i = 0; i < count; i++ ) {

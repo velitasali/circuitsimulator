@@ -161,7 +161,6 @@ pub const ACTIONS: &[ActionDef] = &[
     act("circ.addAllComponents", "Add All Components", "", UiIcon::GridView),
     act("sim.compile", "Compile", "F10", UiIcon::Build),
     act("sim.load", "Upload", "F11", UiIcon::Upload),
-    act("sim.uploadRun", "Upload and Run", "", UiIcon::PlayArrow),
     act("sim.debug", "Debug", "F12", UiIcon::BugReport),
     act("sim.run", "Run", "F5", UiIcon::FastForward),
     act("sim.step", "Step Into", "F6", UiIcon::StepInto),

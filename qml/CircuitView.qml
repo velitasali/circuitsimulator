@@ -181,13 +181,6 @@ Item {
             if (CircuitCanvas.simRunning && !CircuitCanvas.simPaused)
                 CircuitCanvas.pauseCirc()
         }
-        function onRequestUploadRun(debug: bool): void {
-            if (debug) {
-                AppMenuBar.triggerAction("sim.debug")
-            } else if (!EditorPanel.compileDevicesForSim(CircuitCanvas.firmwareDevices)) {
-                EditorPanel.uploadRun()
-            }
-        }
     }
 
     AppContextMenu {
@@ -373,18 +366,19 @@ Item {
             }
         }
 
-        // C++ QemuDevice: Upload and Run / Upload and Debug
         ContextMenuItem {
-            text: I18n.tr("Upload and Run")
-            iconLigature: "play_arrow"
-            visible: itemMenu.isQemu
-            onTriggered: if (itemMenu.itemUid) CircuitCanvas.uploadAndRun(itemMenu.itemUid, false)
-        }
-        ContextMenuItem {
-            text: I18n.tr("Upload and Debug")
+            text: I18n.tr("Debug")
             iconLigature: "bug_report"
-            visible: itemMenu.isQemu
-            onTriggered: if (itemMenu.itemUid) CircuitCanvas.uploadAndRun(itemMenu.itemUid, true)
+            shortcutText: itemMenu.isActive ? UiUtils.shortcutFor("sim.debug") : ""
+            visible: itemMenu.showMcuActions
+            onTriggered: {
+                if (itemMenu.firmwareUid)
+                    CircuitCanvas.activeDeviceId = itemMenu.firmwareUid
+                var src = CircuitCanvas.activeFirmwareSource()
+                if (src)
+                    EditorPanel.loadFile(src)
+                AppMenuBar.triggerAction("sim.debug")
+            }
         }
 
         ContextMenuItem {
@@ -411,7 +405,7 @@ Item {
             onTriggered: if (itemMenu.itemUid) CircuitCanvas.startLinking(itemMenu.itemUid)
         }
 
-        ContextMenuSeparator { visible: itemMenu.isQemu }
+        ContextMenuSeparator { visible: itemMenu.showMcuActions && (itemMenu.hasFlash || itemMenu.isQemu) }
 
         ContextMenuItem {
             text: I18n.tr("Load firmware")
@@ -423,12 +417,12 @@ Item {
             id: reloadFirmwareItem
             text: I18n.tr("Reload firmware")
             iconLigature: "refresh"
-            visible: itemMenu.showMcuActions && (itemMenu.hasFlash || itemMenu.isQemu)
+            visible: (itemMenu.isMcuChip || itemMenu.hasNestedMcu) && itemMenu.hasFlash
             enabled: itemMenu.hasFirmware
             onTriggered: CircuitCanvas.reloadFirmware(itemMenu.firmwareUid)
         }
 
-        ContextMenuSeparator { visible: (itemMenu.isMcuChip || itemMenu.hasNestedMcu) && itemMenu.hasFlash }
+        ContextMenuSeparator { visible: itemMenu.showMcuActions && (itemMenu.hasFlash || itemMenu.isQemu) }
 
         ContextMenuItem {
             text: I18n.tr("Load EEPROM data from file")
@@ -872,7 +866,13 @@ Item {
         title: I18n.tr("Load Firmware")
         fileMode: FileDialog.OpenFile
         currentFolder: App.suggestFolderUrl(CircuitCanvas.filePath)
-        nameFilters: [ I18n.tr("All files (*.*)"), I18n.tr("Hex Files (*.hex)") ]
+        nameFilters: [
+            I18n.tr("Firmware files (*.hex *.bin *.elf)"),
+            I18n.tr("Hex files (*.hex)"),
+            I18n.tr("Binary files (*.bin)"),
+            I18n.tr("ELF files (*.elf)"),
+            I18n.tr("All files (*)")
+        ]
         onAccepted: CircuitCanvas.loadFirmware(itemMenu.firmwareUid, "" + selectedFile)
     }
     FileDialog {

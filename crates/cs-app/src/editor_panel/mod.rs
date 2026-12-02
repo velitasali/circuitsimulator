@@ -2828,17 +2828,12 @@ impl EditorPanel {
     }
 
     #[qslot]
-    fn upload_run(&mut self) {
-        self.compile_inner(false, true, true);
-    }
-
-    #[qslot]
     fn run(&mut self) {
         if cs_engine::debug::DebugSession::global().is_active() {
             self.debug_start();
             self.request_power_on();
         } else if self.current_doc().is_some() {
-            self.upload_run();
+            self.compile_inner(false, true, true);
         } else {
             self.request_power_on();
         }

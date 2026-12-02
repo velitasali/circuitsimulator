@@ -1574,8 +1574,6 @@ impl CircuitCanvas {
     #[qsignal]
     fn request_pause_sim(&mut self);
     #[qsignal]
-    fn request_upload_run(&mut self, debug: bool);
-    #[qsignal]
     fn repaint_recorded(&mut self, rects: Value, is_full: bool, sub_rects: Value);
     #[qsignal]
     fn item_value_changed(&mut self, uid: String, source_val: f64, val_text: String, wiper: f64);
@@ -4903,15 +4901,6 @@ impl CircuitCanvas {
     fn exit_board_layout(&mut self) {
         let c = self.inner.exit_board_layout();
         self.apply(c);
-    }
-
-    #[qslot]
-    fn upload_and_run(&mut self, uid: String, debug: bool) {
-        if !uid.is_empty() {
-            self.set_active_device_id(uid.clone());
-        }
-        self.edit_firmware(uid);
-        self.request_upload_run(debug);
     }
 
     #[qslot]

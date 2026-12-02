@@ -824,10 +824,6 @@ ApplicationWindow {
                 EditorPanel.compile()
             } else if (id === "sim.load") {
                 EditorPanel.upload()
-            } else if (id === "sim.uploadRun") {
-                if (EditorPanel.documents.length === 0 && !CircuitCanvas.simRunning)
-                    CircuitCanvas.editFirmware("")
-                EditorPanel.uploadRun()
             } else if (id === "sim.debug") {
                 CircuitPanel.showEditor()
                 if (EditorPanel.documents.length === 0)

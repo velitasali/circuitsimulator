@@ -675,9 +675,16 @@ impl Circuit {
                 Kind::DcMotor { .. } | Kind::Servo { .. } | Kind::Stepper { .. } => {
                     has_motors = true;
                 }
-                Kind::Oscope { buffer_size, .. } => {
-                    let gnd_pin = c.plot_gnd_pin();
-                    let gnd_node = self.pin_net.get(&gnd_pin).copied();
+                Kind::Oscope {
+                    connect_gnd,
+                    buffer_size,
+                    ..
+                } => {
+                    let gnd_node = if *connect_gnd {
+                        None
+                    } else {
+                        self.pin_net.get(&c.plot_gnd_pin()).copied()
+                    };
                     let mut pins = [None; 4];
                     for i in 0..4 {
                         let p = c.plot_pin(i);
@@ -699,7 +706,16 @@ impl Circuit {
                         .and_modify(|s| s.set_capacity(cap))
                         .or_insert_with(|| ScopeSampler::scope_with_capacity(cap));
                 }
-                Kind::LAnalizer { buffer_size, .. } => {
+                Kind::LAnalizer {
+                    connect_gnd,
+                    buffer_size,
+                    ..
+                } => {
+                    let gnd_node = if *connect_gnd {
+                        None
+                    } else {
+                        self.pin_net.get(&c.plot_gnd_pin()).copied()
+                    };
                     let mut pins = [None; 8];
                     for i in 0..8 {
                         let p = c.plot_pin(i);
@@ -711,6 +727,7 @@ impl Circuit {
                     );
                     instrument_caches.push(CachedInstrument::LAnalizer {
                         comp_id: c.id.clone(),
+                        gnd_node,
                         pins,
                         buffer_size: cap,
                     });

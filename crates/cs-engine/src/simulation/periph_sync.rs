@@ -19,6 +19,7 @@ pub(crate) enum CachedInstrument {
     },
     LAnalizer {
         comp_id: String,
+        gnd_node: Option<usize>,
         pins: [Option<usize>; 8],
         buffer_size: usize,
     },
@@ -495,9 +496,14 @@ impl Circuit {
                 }
                 CachedInstrument::LAnalizer {
                     comp_id,
+                    gnd_node,
                     pins,
                     buffer_size,
                 } => {
+                    let g = gnd_node
+                        .and_then(|n| nodes.get(n))
+                        .map(|nd| nd.volt)
+                        .unwrap_or(0.0);
                     let mut vals = [0.0; 8];
                     let mut connected = [false; 8];
                     for (i, p_opt) in pins.iter().enumerate() {
@@ -506,7 +512,7 @@ impl Circuit {
                             if !alone {
                                 connected[i] = true;
                                 let v = nodes.get(*n).map(|nd| nd.volt).unwrap_or(0.0);
-                                vals[i] = v;
+                                vals[i] = v - g;
                             }
                         }
                     }

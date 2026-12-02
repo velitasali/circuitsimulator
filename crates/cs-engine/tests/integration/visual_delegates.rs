@@ -2880,7 +2880,10 @@ fn test_oscilloscope_and_logic_analyzer_visual_rendering() {
         svg.contains("CLK_OUT"),
         "SVG must contain custom tunnel name CLK_OUT"
     );
-    assert!(svg.contains("GND"), "SVG must contain GND label");
+    assert!(
+        !svg.contains(">GND<"),
+        "SVG must hide GND label when connectGnd is true"
+    );
     assert!(
         svg.contains("D0"),
         "SVG must contain Logic Analyzer channel label D0"
@@ -2888,6 +2891,16 @@ fn test_oscilloscope_and_logic_analyzer_visual_rendering() {
     assert!(
         svg.contains("#ffff00"),
         "SVG must contain Ch0 yellow swatch/trace"
+    );
+
+    // Unchecking connectGnd reveals the GND label on both instruments
+    canvas.set_prop_bool_for("Osc-1", "connectGnd".into(), false);
+    canvas.set_prop_bool_for("LA-1", "connectGnd".into(), false);
+    let svg_ungrounded = cs_engine::canvas::export::svg_string(&canvas, &pal);
+    assert_eq!(
+        svg_ungrounded.matches(">GND<").count(),
+        2,
+        "SVG must contain GND label on both Oscope and LogicAnalyzer when connectGnd is false"
     );
 
     // Verify viewport rasterization

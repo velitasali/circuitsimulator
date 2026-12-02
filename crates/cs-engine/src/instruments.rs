@@ -16,6 +16,16 @@ pub const VOLTMETER_OHMS: f64 = crate::HIGH_IMP;
 pub const AMMETER_OHMS: f64 = 1e-6;
 /// C++ PlotBase `m_inputAdmit` (connect-to-ground).
 pub const PLOT_INPUT_ADMIT: f64 = 1e-7;
+
+/// Convert a plot instrument's `input_imped` (stored in MΩ) to conductance (S).
+#[inline]
+pub fn plot_input_admit(input_imped_mohm: f64) -> f64 {
+    if input_imped_mohm > 0.0 {
+        1.0 / (input_imped_mohm * 1e6)
+    } else {
+        PLOT_INPUT_ADMIT
+    }
+}
 /// C++ Oscope default Time/Div = 1e9 ps = 1 ms.
 pub const SCOPE_TIME_DIV_DEFAULT: f64 = 1e-3;
 /// Logical pixels per graticule division in the expanded oscilloscope.

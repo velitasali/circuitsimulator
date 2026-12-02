@@ -1,6 +1,6 @@
 //! 4-channel oscilloscope instrument.
 
-use super::component::stamp_to_ground;
+use super::component;
 use super::drawable::{Drawable, paint_oscope, plot_layout};
 use super::props::{
     PropDef, PropError, PropValue, expect_bool, expect_float, expect_int, expect_string,
@@ -11,6 +11,7 @@ use crate::canvas::PinGeom;
 use crate::canvas::Rect;
 use crate::canvas::draw::{Draw, PaintCtx};
 use crate::elements::Kind;
+use crate::instruments;
 use crate::matrix::CircMatrix;
 
 const MIN_IMPED_OHMS: f64 = 1e3;
@@ -235,6 +236,20 @@ impl Component for Oscope {
             p
         };
 
+        const CONNECT_GND: PropDef<Oscope> = {
+            let mut p = PropDef::bool(
+                "connectGnd",
+                "Connect to ground",
+                Oscope::get_connect_gnd,
+                Oscope::set_connect_gnd,
+            )
+            .with_info(
+                "If yes, reference channels to ground internally and hide the GND pin.\nAny wire already connected to GND will be deleted.",
+            );
+            p.structural = true;
+            p
+        };
+
         static PROPS: &[PropDef<Oscope>] = &[
             BASIC_X,
             BASIC_Y,
@@ -246,12 +261,7 @@ impl Component for Oscope {
                 Oscope::get_buffer_size,
                 Oscope::set_buffer_size,
             ).with_info("Sample buffer depth in points."),
-            PropDef::bool(
-                "connectGnd",
-                "Connect to ground",
-                Oscope::get_connect_gnd,
-                Oscope::set_connect_gnd,
-            ).with_info("Internal reference connection to ground."),
+            CONNECT_GND,
             PropDef::float(
                 "InputImped",
                 "Impedance",
@@ -260,7 +270,7 @@ impl Component for Oscope {
                 MAX_IMPED_OHMS,
                 Oscope::get_input_imped,
                 Oscope::set_input_imped,
-            ).with_info("Impedance of the input pins."),
+            ).with_info("Input impedance of each channel pin."),
             TEST_TIME,
             DO_TEST,
             PropDef::string(
@@ -292,7 +302,12 @@ impl Component for Oscope {
     }
 
     fn pin_geoms(&self) -> Vec<CompPin> {
-        oscope_pins().iter().map(CompPin::from).collect()
+        let pins = if self.connect_gnd {
+            &OSCOPE_PINS[..4]
+        } else {
+            &OSCOPE_PINS[..]
+        };
+        pins.iter().map(CompPin::from).collect()
     }
 
     fn body(&self) -> Rect {
@@ -321,14 +336,24 @@ impl Component for Oscope {
 
 impl Stampable for Oscope {
     fn stamp(&self, matrix: &mut CircMatrix, pin_nodes: &[usize], _dt: f64) {
+        let admit = instruments::plot_input_admit(self.input_imped);
+        let n = matrix.n();
         if self.connect_gnd {
-            let admit = if self.input_imped > 0.0 {
-                1.0 / (self.input_imped * 1e6)
-            } else {
-                crate::instruments::PLOT_INPUT_ADMIT
-            };
-            for i in 0..5 {
-                stamp_to_ground(matrix, pin_nodes, i, 0.0, admit);
+            for i in 0..4 {
+                if let Some(a) = component::pin_node(pin_nodes, i, n) {
+                    matrix.add_matrix(a, a, admit);
+                }
+            }
+        } else if let Some(b) = component::pin_node(pin_nodes, 4, n) {
+            for i in 0..4 {
+                if let Some(a) = component::pin_node(pin_nodes, i, n)
+                    && a != b
+                {
+                    matrix.add_matrix(a, a, admit);
+                    matrix.add_matrix(b, b, admit);
+                    matrix.add_matrix(a, b, -admit);
+                    matrix.add_matrix(b, a, -admit);
+                }
             }
         }
     }
@@ -362,6 +387,7 @@ impl Drawable for Oscope {
             &ctx.canvas.scope_volt_pos(),
             ctx.canvas.scope_tracks(),
             &ctx.canvas.scope_hidden(),
+            !self.connect_gnd,
             ctx.scale,
         );
         true
@@ -383,10 +409,15 @@ mod tests {
 
     #[test]
     fn default_oscope() {
-        let osc = Oscope::default();
+        let mut osc = Oscope::default();
         assert_eq!(osc.type_id(), "Oscope");
-        assert_eq!(osc.pin_geoms().len(), 5);
         assert!(osc.connect_gnd);
+        assert_eq!(osc.pin_geoms().len(), 4);
+        assert!(osc.pin_geoms().iter().all(|p| p.suffix != "-PinG"));
+        let ch = osc.set_prop("connectGnd", PropValue::Bool(false)).unwrap();
+        assert!(ch.structural);
+        assert_eq!(osc.pin_geoms().len(), 5);
+        assert!(osc.pin_geoms().iter().any(|p| p.suffix == "-PinG"));
         assert_eq!(osc.input_imped, 10.0);
         assert_eq!(osc.buffer_size, 600000);
     }
@@ -435,6 +466,36 @@ mod tests {
         assert_eq!(osc.get_prop("TestTime"), Some(PropValue::Float(1.5)));
         assert_eq!(osc.get_prop("DoTest"), Some(PropValue::Bool(true)));
     }
+
+    #[test]
+    fn oscope_stampable_uses_gnd_pin_reference_without_shunting_ping() {
+        let mut osc = Oscope::default();
+        osc.input_imped = 0.01; // 10 kΩ -> 1e-4 S
+
+        // connect_gnd = false: Pin0 on node 0, PinG on node 1, others unwired
+        osc.connect_gnd = false;
+        let mut m = CircMatrix::new(2);
+        m.analyze(&[vec![1], vec![0]]);
+        osc.stamp(&mut m, &[0, usize::MAX, usize::MAX, usize::MAX, 1], 1e-6);
+        m.add_matrix(0, 0, 1e6);
+        m.add_coef(0, 10.0 * 1e6);
+        m.add_matrix(1, 1, 1e-4); // 10 kΩ to 0 V
+        let mut v = vec![0.0; 2];
+        assert!(m.solve(&mut v));
+        // Equal 10 kΩ divider between node 0 (10 V) and 0 V through node 1 -> V(1) = 5 V
+        assert!((v[0] - 10.0).abs() < 1e-3);
+        assert!((v[1] - 5.0).abs() < 1e-3, "got v[1]={}", v[1]);
+
+        // connect_gnd = true: Pin0 shunts to internal 0 V ground
+        osc.connect_gnd = true;
+        let mut m2 = CircMatrix::new(1);
+        m2.analyze(&[vec![]]);
+        osc.stamp(&mut m2, &[0, usize::MAX, usize::MAX, usize::MAX], 1e-6);
+        m2.add_coef(0, 1e-3); // 1 mA into 10 kΩ -> 10 V
+        let mut v2 = vec![0.0];
+        assert!(m2.solve(&mut v2));
+        assert!((v2[0] - 10.0).abs() < 1e-3, "got v2[0]={}", v2[0]);
+    }
 }
 
 const OSCOPE_PINS: [PinGeom; 5] = [
@@ -479,7 +540,3 @@ const OSCOPE_PINS: [PinGeom; 5] = [
         direction: None,
     },
 ];
-
-fn oscope_pins() -> &'static [PinGeom] {
-    &OSCOPE_PINS
-}

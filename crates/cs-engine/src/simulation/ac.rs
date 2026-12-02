@@ -20,6 +20,7 @@ use crate::elements::{
     BjtState, Comp, DiodeState, JfetState, Kind, MosfetState, OpAmpState, SOURCE_ADMIT,
     SWITCH_CLOSED_ADMIT, TransformerState,
 };
+use crate::instruments;
 use crate::net::ENode;
 use crate::{CERO_DOUB, Error};
 
@@ -1005,6 +1006,50 @@ fn stamp_comp(
                     let p = net(pin_net, &format!("{}-pinP{i}", comp.id));
                     let t = net(pin_net, &format!("{}-switch{i}pinN", comp.id));
                     stamp_g(sys, p, t, SWITCH_CLOSED_ADMIT);
+                }
+            }
+        }
+        Kind::Oscope {
+            connect_gnd,
+            input_imped,
+            ..
+        } => {
+            let g = instruments::plot_input_admit(*input_imped);
+            if *connect_gnd {
+                for i in 0..4 {
+                    if let Some(p) = net(pin_net, &comp.plot_pin(i)) {
+                        stamp_g(sys, Some(p), None, g);
+                    }
+                }
+            } else if let Some(gnd) = net(pin_net, &comp.plot_gnd_pin()) {
+                for i in 0..4 {
+                    if let Some(p) = net(pin_net, &comp.plot_pin(i))
+                        && p != gnd
+                    {
+                        stamp_g(sys, Some(p), Some(gnd), g);
+                    }
+                }
+            }
+        }
+        Kind::LAnalizer {
+            connect_gnd,
+            input_imped,
+            ..
+        } => {
+            let g = instruments::plot_input_admit(*input_imped);
+            if *connect_gnd {
+                for i in 0..8 {
+                    if let Some(p) = net(pin_net, &comp.plot_pin(i)) {
+                        stamp_g(sys, Some(p), None, g);
+                    }
+                }
+            } else if let Some(gnd) = net(pin_net, &comp.plot_gnd_pin()) {
+                for i in 0..8 {
+                    if let Some(p) = net(pin_net, &comp.plot_pin(i))
+                        && p != gnd
+                    {
+                        stamp_g(sys, Some(p), Some(gnd), g);
+                    }
                 }
             }
         }

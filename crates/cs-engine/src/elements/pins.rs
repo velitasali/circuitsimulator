@@ -297,12 +297,20 @@ impl Comp {
                 vec![self.left_pin(), self.right_pin(), self.out_pin()]
             }
             Kind::FreqMeter { .. } => vec![self.left_pin()],
-            Kind::Oscope { .. } => {
+            Kind::Oscope { connect_gnd, .. } => {
                 let mut pins: Vec<String> = (0..4).map(|i| self.plot_pin(i)).collect();
-                pins.push(self.plot_gnd_pin());
+                if !*connect_gnd {
+                    pins.push(self.plot_gnd_pin());
+                }
                 pins
             }
-            Kind::LAnalizer { .. } => (0..8).map(|i| self.plot_pin(i)).collect(),
+            Kind::LAnalizer { connect_gnd, .. } => {
+                let mut pins: Vec<String> = (0..8).map(|i| self.plot_pin(i)).collect();
+                if !*connect_gnd {
+                    pins.push(self.plot_gnd_pin());
+                }
+                pins
+            }
             Kind::Clock { .. } | Kind::Rail { .. } => vec![format!("{}-outnod", self.id)],
             Kind::WaveGen { bipolar, .. } => {
                 if *bipolar {
@@ -1064,21 +1072,30 @@ impl Comp {
     }
 
     pub fn build_pin_cache(&self, pin_net: &rustc_hash::FxHashMap<String, usize>) -> PinCache {
-        let (oscope_gnd, oscope_pins, la_pins) = match self.kind {
-            Kind::Oscope { .. } => {
-                let gnd = pin_net.get(&self.plot_gnd_pin()).copied();
+        let (plot_gnd, oscope_pins, la_pins) = match self.kind {
+            Kind::Oscope { connect_gnd, .. } => {
+                let gnd = if connect_gnd {
+                    None
+                } else {
+                    pin_net.get(&self.plot_gnd_pin()).copied()
+                };
                 let mut pins = [None; 4];
                 for i in 0..4 {
                     pins[i] = pin_net.get(&self.plot_pin(i)).copied();
                 }
                 (gnd, pins, [None; 8])
             }
-            Kind::LAnalizer { .. } => {
+            Kind::LAnalizer { connect_gnd, .. } => {
+                let gnd = if connect_gnd {
+                    None
+                } else {
+                    pin_net.get(&self.plot_gnd_pin()).copied()
+                };
                 let mut pins = [None; 8];
                 for i in 0..8 {
                     pins[i] = pin_net.get(&self.plot_pin(i)).copied();
                 }
-                (None, [None; 4], pins)
+                (gnd, [None; 4], pins)
             }
             Kind::Lm555(_) => {
                 let mut pins = [None; 8];
@@ -1259,7 +1276,7 @@ impl Comp {
             voltreg_in: pin_net.get(&self.voltreg_in_pin()).copied(),
             voltreg_out: pin_net.get(&self.voltreg_out_pin()).copied(),
             voltreg_ref: pin_net.get(&self.voltreg_ref_pin()).copied(),
-            oscope_gnd,
+            plot_gnd,
             oscope_pins,
             la_pins,
             mux_en,

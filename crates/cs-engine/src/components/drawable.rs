@@ -304,10 +304,11 @@ pub fn paint_oscope(
     volt_pos: &[f64; 4],
     tracks: i32,
     hidden: &[bool; 4],
+    show_gnd: bool,
     zoom: f64,
 ) {
     let layout = plot_layout(basic_x, basic_y);
-    paint_oscope_chrome(d, pal, &layout, tunnels);
+    paint_oscope_chrome(d, pal, &layout, tunnels, show_gnd);
     paint_oscope_reticle(d, layout.inner, tracks, zoom);
     paint_oscope_freq_labels(d, pal, freqs);
     paint_oscope_waves(
@@ -322,7 +323,13 @@ pub fn paint_oscope(
     );
 }
 
-fn paint_oscope_chrome(d: &mut dyn Draw, pal: &Palette, layout: &PlotLayout, tunnels: &[&str]) {
+fn paint_oscope_chrome(
+    d: &mut dyn Draw,
+    pal: &Palette,
+    layout: &PlotLayout,
+    tunnels: &[&str],
+    show_gnd: bool,
+) {
     // 1. Chassis
     let c = layout.chassis;
     d.fill_round_rect(c.x, c.y, c.w, c.h, 4.0, pal.body.fade(0.9));
@@ -355,14 +362,16 @@ fn paint_oscope_chrome(d: &mut dyn Draw, pal: &Palette, layout: &PlotLayout, tun
     }
 
     // Ground label (C++ QRectF(-76, 58, 60, 12))
-    d.text(
-        -76.0,
-        58.0,
-        "GND",
-        8.0,
-        pal.border,
-        crate::canvas::draw::Align::TopLeft,
-    );
+    if show_gnd {
+        d.text(
+            -76.0,
+            58.0,
+            "GND",
+            8.0,
+            pal.border,
+            crate::canvas::draw::Align::TopLeft,
+        );
+    }
 
     // 3. Screen
     let (screen_x, screen_y, screen_w, screen_h) = layout.screen;
@@ -1101,6 +1110,7 @@ pub fn la_signal_at(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn paint_lanalizer(
     d: &mut dyn Draw,
     pal: &Palette,
@@ -1108,6 +1118,7 @@ pub fn paint_lanalizer(
     basic_y: i32,
     tunnels: &[&str],
     traces: Option<&PlotBuffer>,
+    show_gnd: bool,
     zoom: f64,
 ) {
     let layout = plot_layout(basic_x, basic_y);
@@ -1137,6 +1148,17 @@ pub fn paint_lanalizer(
             y_center - 6.0,
             &ch_name,
             7.0,
+            pal.border,
+            crate::canvas::draw::Align::TopLeft,
+        );
+    }
+
+    if show_gnd {
+        d.text(
+            -76.0,
+            58.0,
+            "GND",
+            8.0,
             pal.border,
             crate::canvas::draw::Align::TopLeft,
         );
@@ -1186,6 +1208,7 @@ pub fn paint_plot(d: &mut dyn Draw, pal: &Palette) {
         &[0.0; 4],
         1,
         &[false; 4],
+        false,
         1.0,
     );
 }

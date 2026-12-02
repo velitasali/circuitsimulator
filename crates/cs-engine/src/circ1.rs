@@ -1420,7 +1420,24 @@ pub struct ParsedCirc1 {
 /// Parses native `.circ1` first; falls back to the SimulIDE compatibility resolver
 /// (`compat::simulide`) for legacy `.sim1` / `.sim2` files.
 pub fn load_circ1(src: &str) -> Result<ParsedCirc1> {
-    parse_circ1(src).or_else(|_| crate::compat::simulide::parse_to_circ1(src))
+    let mut parsed = parse_circ1(src).or_else(|_| crate::compat::simulide::parse_to_circ1(src))?;
+    // Legacy circuits may leave `connectGnd` at its default `true` while still wiring
+    // `-PinG`. Expose the external GND pin so the saved wire stays attached.
+    for it in &mut parsed.items {
+        let gnd_pin = format!("{}-PinG", it.circ_id);
+        let wired_gnd = parsed
+            .connectors
+            .iter()
+            .any(|c| c.start == gnd_pin || c.end == gnd_pin);
+        if wired_gnd {
+            match &mut it.part {
+                Part::Oscope(p) => p.connect_gnd = false,
+                Part::LogicAnalyzer(p) => p.connect_gnd = false,
+                _ => {}
+            }
+        }
+    }
+    Ok(parsed)
 }
 
 /// Lower a canonical [`ParsedCirc1`] into simulation [`ParsedCircuit`] items.

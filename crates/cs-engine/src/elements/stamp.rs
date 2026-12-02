@@ -3,6 +3,7 @@
 use super::*;
 use crate::CERO_DOUB;
 use crate::elements::diode::LedState;
+use crate::instruments;
 use crate::net::ENode;
 
 #[inline]
@@ -281,19 +282,18 @@ impl Comp {
                 input_imped,
                 ..
             } => {
+                let admit = instruments::plot_input_admit(*input_imped);
                 if *connect_gnd {
-                    let admit = if *input_imped > 0.0 {
-                        1.0 / (*input_imped * 1e6)
-                    } else {
-                        crate::instruments::PLOT_INPUT_ADMIT
-                    };
                     for &p in &cache.oscope_pins {
                         if let Some(n) = p {
                             nodes[n].add_admit(None, admit);
                         }
                     }
-                    if let Some(n) = cache.oscope_gnd {
-                        nodes[n].add_admit(None, admit);
+                } else if let Some(g) = cache.plot_gnd {
+                    for &p in &cache.oscope_pins {
+                        if let Some(n) = p {
+                            stamp_cached_two_terminal(Some(n), Some(g), nodes, admit, 0.0);
+                        }
                     }
                 }
             }
@@ -302,15 +302,17 @@ impl Comp {
                 input_imped,
                 ..
             } => {
+                let admit = instruments::plot_input_admit(*input_imped);
                 if *connect_gnd {
-                    let admit = if *input_imped > 0.0 {
-                        1.0 / (*input_imped * 1e6)
-                    } else {
-                        crate::instruments::PLOT_INPUT_ADMIT
-                    };
                     for &p in &cache.la_pins {
                         if let Some(n) = p {
                             nodes[n].add_admit(None, admit);
+                        }
+                    }
+                } else if let Some(g) = cache.plot_gnd {
+                    for &p in &cache.la_pins {
+                        if let Some(n) = p {
+                            stamp_cached_two_terminal(Some(n), Some(g), nodes, admit, 0.0);
                         }
                     }
                 }
@@ -626,16 +628,17 @@ impl Comp {
                 input_imped,
                 ..
             } => {
+                let admit = instruments::plot_input_admit(*input_imped);
                 if *connect_gnd {
-                    let admit = if *input_imped > 0.0 {
-                        1.0 / (*input_imped * 1e6)
-                    } else {
-                        crate::instruments::PLOT_INPUT_ADMIT
-                    };
                     for i in 0..4 {
                         stamp_pin_to_gnd(pin_net, nodes, &self.plot_pin(i), 0.0, admit);
                     }
-                    stamp_pin_to_gnd(pin_net, nodes, &self.plot_gnd_pin(), 0.0, admit);
+                } else if let Some(&g) = pin_net.get(&self.plot_gnd_pin()) {
+                    for i in 0..4 {
+                        if let Some(&n) = pin_net.get(&self.plot_pin(i)) {
+                            stamp_cached_two_terminal(Some(n), Some(g), nodes, admit, 0.0);
+                        }
+                    }
                 }
             }
             Kind::LAnalizer {
@@ -643,14 +646,16 @@ impl Comp {
                 input_imped,
                 ..
             } => {
+                let admit = instruments::plot_input_admit(*input_imped);
                 if *connect_gnd {
-                    let admit = if *input_imped > 0.0 {
-                        1.0 / (*input_imped * 1e6)
-                    } else {
-                        crate::instruments::PLOT_INPUT_ADMIT
-                    };
                     for i in 0..8 {
                         stamp_pin_to_gnd(pin_net, nodes, &self.plot_pin(i), 0.0, admit);
+                    }
+                } else if let Some(&g) = pin_net.get(&self.plot_gnd_pin()) {
+                    for i in 0..8 {
+                        if let Some(&n) = pin_net.get(&self.plot_pin(i)) {
+                            stamp_cached_two_terminal(Some(n), Some(g), nodes, admit, 0.0);
+                        }
                     }
                 }
             }

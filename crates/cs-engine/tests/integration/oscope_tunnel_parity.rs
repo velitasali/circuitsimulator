@@ -608,3 +608,249 @@ fn logic_analyzer_vcd_export_and_auto_export_on_pause() {
 
     let _ = fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn oscope_connect_gnd_loading_and_differential_reference() {
+    // 1. connectGnd=true shunts Pin0 to internal 0 V through InputImped (10 kΩ = 0.01 MΩ),
+    //    while connectGnd=false with PinG unwired is open/floating (0 A).
+    let run_unwired = |connect_gnd: bool| {
+        let mut c = Circuit::new();
+        c.add_fixed_volt("V1", 10.0)
+            .add_resistor("R1", 10_000.0)
+            .add_oscope_full("OSC", connect_gnd, 0.01, Default::default())
+            .connect("V1-outnod", "R1-lPin")
+            .connect("R1-rPin", "OSC-Pin0");
+        c.solve().unwrap();
+        let v = c.pin_voltage("OSC-Pin0").unwrap();
+        let i = c.current_out_of_pin("OSC-Pin0").unwrap();
+        (v, i)
+    };
+    let (v_on, i_on) = run_unwired(true);
+    assert!(
+        (v_on - 5.0).abs() < 1e-4,
+        "expected 5 V divider, got {v_on}"
+    );
+    assert!(
+        (i_on - (-5e-4)).abs() < 1e-7,
+        "expected -0.5 mA into Pin0, got {i_on}"
+    );
+    let (v_off, i_off) = run_unwired(false);
+    assert!(
+        (v_off - 10.0).abs() < 1e-4,
+        "expected unloaded 10 V, got {v_off}"
+    );
+    assert!(i_off.abs() < 1e-12, "expected 0 A into Pin0, got {i_off}");
+
+    // 2. connectGnd=false with wired PinG alone on a divider midpoint must NOT shunt PinG to 0 V.
+    {
+        let mut c = Circuit::new();
+        c.add_fixed_volt("V1", 10.0)
+            .add_resistor("R1", 10_000.0)
+            .add_resistor("R2", 10_000.0)
+            .add_ground("GND")
+            .add_oscope_full("OSC", false, 0.001, Default::default()) // 1 kΩ
+            .connect("V1-outnod", "R1-lPin")
+            .connect("R1-rPin", "R2-lPin")
+            .connect("R2-rPin", "GND-Gnd")
+            .connect("R1-rPin", "OSC-PinG");
+        c.solve().unwrap();
+        let v_mid = c.pin_voltage("OSC-PinG").unwrap();
+        assert!(
+            (v_mid - 5.0).abs() < 1e-4,
+            "PinG must not load reference node to 0 V, got {v_mid}"
+        );
+        let i_g = c.current_out_of_pin("OSC-PinG").unwrap();
+        assert!(
+            i_g.abs() < 1e-12,
+            "unloaded PinG current must be 0, got {i_g}"
+        );
+    }
+
+    // 3. Differential measurement across R1 (Pin0=10 V, PinG=MID) with connectGnd=false:
+    //    - Places InputImped (10 kΩ) between Pin0 and PinG (in parallel with R1=10 kΩ -> 5 kΩ top),
+    //      so V(MID) = 10 * 10k / (5k + 10k) = 20/3 V and scope reads 10 - 20/3 = 10/3 V.
+    //    - KCL holds: I(Pin0) + I(PinG) = 0.
+    {
+        let mut c = Circuit::new();
+        c.add_fixed_volt("V1", 10.0)
+            .add_resistor("R1", 10_000.0)
+            .add_resistor("R2", 10_000.0)
+            .add_ground("GND")
+            .add_oscope_full("OSC", false, 0.01, Default::default()) // 10 kΩ
+            .connect("V1-outnod", "R1-lPin")
+            .connect("R1-rPin", "R2-lPin")
+            .connect("R2-rPin", "GND-Gnd")
+            .connect("V1-outnod", "OSC-Pin0")
+            .connect("R1-rPin", "OSC-PinG");
+        c.solve().unwrap();
+        let v_mid = c.pin_voltage("OSC-PinG").unwrap();
+        let sampled = c.instruments.scopes.get("OSC").unwrap().last_values()[0];
+        let i_p0 = c.current_out_of_pin("OSC-Pin0").unwrap();
+        let i_pg = c.current_out_of_pin("OSC-PinG").unwrap();
+        let expected_mid = 20.0 / 3.0;
+        let expected_diff = 10.0 / 3.0;
+        assert!(
+            (v_mid - expected_mid).abs() < 1e-4,
+            "expected V(MID)={expected_mid}, got {v_mid}"
+        );
+        assert!(
+            (sampled - expected_diff).abs() < 1e-4,
+            "expected sampled V(Pin0)-V(PinG)={expected_diff}, got {sampled}"
+        );
+        assert!(
+            (i_p0 + expected_diff / 10_000.0).abs() < 1e-7,
+            "expected I(Pin0)={}, got {i_p0}",
+            -expected_diff / 10_000.0
+        );
+        assert!(
+            (i_p0 + i_pg).abs() < 1e-9,
+            "KCL failed: I(Pin0)={i_p0}, I(PinG)={i_pg}"
+        );
+    }
+}
+
+#[test]
+fn lanalizer_connect_gnd_loading_and_differential_reference() {
+    let run_la = |connect_gnd: bool| {
+        let mut c = Circuit::new();
+        c.add_fixed_volt("V1", 10.0)
+            .add_resistor("R1", 10_000.0)
+            .add_lanalizer_full("LA", connect_gnd, 0.01, Default::default())
+            .connect("V1-outnod", "R1-lPin")
+            .connect("R1-rPin", "LA-Pin0");
+        c.solve().unwrap();
+        let v = c.pin_voltage("LA-Pin0").unwrap();
+        let i = c.current_out_of_pin("LA-Pin0").unwrap();
+        (v, i)
+    };
+    let (v_on, i_on) = run_la(true);
+    assert!((v_on - 5.0).abs() < 1e-4, "expected 5 V, got {v_on}");
+    assert!(
+        (i_on - (-5e-4)).abs() < 1e-7,
+        "expected -0.5 mA, got {i_on}"
+    );
+
+    let (v_off, i_off) = run_la(false);
+    assert!((v_off - 10.0).abs() < 1e-4, "expected 10 V, got {v_off}");
+    assert!(i_off.abs() < 1e-12, "expected 0 A, got {i_off}");
+
+    // connectGnd=false with PinG wired to 3 V reference:
+    // - Pin0 at 8 V -> differential 5 V (>= 2.5 V threshold) samples HIGH (1.0), KCL holds.
+    // - Pin0 at 4 V -> differential 1 V (< 2.5 V threshold) samples LOW (0.0) even though
+    //   absolute 4 V > 2.5 V, confirming PinG subtraction.
+    {
+        let mut c = Circuit::new();
+        c.add_fixed_volt("V_SIG", 8.0)
+            .add_fixed_volt("V_LOW", 4.0)
+            .add_fixed_volt("V_REF", 3.0)
+            .add_lanalizer_full("LA", false, 0.01, Default::default()) // 10 kΩ
+            .connect("V_SIG-outnod", "LA-Pin0")
+            .connect("V_LOW-outnod", "LA-Pin1")
+            .connect("V_REF-outnod", "LA-PinG");
+        c.solve().unwrap();
+        let last = c.instruments.las.get("LA").unwrap().last_values();
+        assert_eq!(last[0], 1.0, "expected HIGH (5 V diff), got {}", last[0]);
+        assert_eq!(last[1], 0.0, "expected LOW (1 V diff), got {}", last[1]);
+        let i_p0 = c.current_out_of_pin("LA-Pin0").unwrap();
+        let i_p1 = c.current_out_of_pin("LA-Pin1").unwrap();
+        let i_pg = c.current_out_of_pin("LA-PinG").unwrap();
+        assert!((i_p0 - (-5e-4)).abs() < 1e-6, "got i_p0={i_p0}");
+        assert!((i_p1 - (-1e-4)).abs() < 1e-6, "got i_p1={i_p1}");
+        assert!(
+            (i_p0 + i_p1 + i_pg).abs() < 1e-9,
+            "KCL failed: {i_p0} + {i_p1} + {i_pg}"
+        );
+    }
+}
+
+#[test]
+fn oscope_and_lanalizer_connect_gnd_in_ac_sweep() {
+    // Oscope channel loading in AC sweep
+    let ac_oscope = |connect_gnd: bool| {
+        let mut c = Circuit::new();
+        c.add_fixed_volt("V1", 1.0)
+            .add_resistor("R1", 10_000.0)
+            .add_oscope_full("OSC", connect_gnd, 0.01, Default::default())
+            .connect("V1-outnod", "R1-lPin")
+            .connect("R1-rPin", "OSC-Pin0");
+        let pts = c.ac_sweep("V1", "OSC-Pin0", 100.0, 100.0, 1).unwrap();
+        pts[0].mag
+    };
+    assert!((ac_oscope(true) - 0.5).abs() < 1e-4);
+    assert!((ac_oscope(false) - 1.0).abs() < 1e-4);
+
+    // Oscope wired PinG alone (connectGnd=false) must not load midpoint in AC sweep
+    {
+        let mut c = Circuit::new();
+        c.add_fixed_volt("V1", 1.0)
+            .add_resistor("R1", 10_000.0)
+            .add_resistor("R2", 10_000.0)
+            .add_ground("GND")
+            .add_oscope_full("OSC", false, 0.001, Default::default())
+            .connect("V1-outnod", "R1-lPin")
+            .connect("R1-rPin", "R2-lPin")
+            .connect("R2-rPin", "GND-Gnd")
+            .connect("R1-rPin", "OSC-PinG");
+        let pts = c.ac_sweep("V1", "OSC-PinG", 100.0, 100.0, 1).unwrap();
+        assert!((pts[0].mag - 0.5).abs() < 1e-4);
+    }
+
+    // LogicAnalyzer channel loading in AC sweep
+    let ac_la = |connect_gnd: bool| {
+        let mut c = Circuit::new();
+        c.add_fixed_volt("V1", 1.0)
+            .add_resistor("R1", 10_000.0)
+            .add_lanalizer_full("LA", connect_gnd, 0.01, Default::default())
+            .connect("V1-outnod", "R1-lPin")
+            .connect("R1-rPin", "LA-Pin0");
+        let pts = c.ac_sweep("V1", "LA-Pin0", 100.0, 100.0, 1).unwrap();
+        pts[0].mag
+    };
+    assert!((ac_la(true) - 0.5).abs() < 1e-4);
+    assert!((ac_la(false) - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn connect_gnd_hides_gnd_pin_drops_wires_and_preserves_legacy_wired_circuits() {
+    // 1. Toggling connectGnd hides/shows PinG and drops any wire attached to PinG when re-enabled.
+    for is_oscope in [true, false] {
+        let mut canvas = Canvas::new();
+        let id = if is_oscope {
+            canvas.scene_mut().add_oscope(0.0, 0.0)
+        } else {
+            canvas.scene_mut().add_lanalizer(0.0, 0.0)
+        };
+        let gnd_id = canvas.scene_mut().add_ground(-120.0, 80.0);
+        let pin_g = format!("{id}-PinG");
+        let gnd_pin = format!("{gnd_id}-Gnd");
+
+        // Default connectGnd=true: PinG is hidden.
+        assert!(canvas.scene().pin_scene(&pin_g).is_none());
+
+        // Uncheck connectGnd: PinG appears and can be wired.
+        canvas.set_prop_bool_for(&id, "connectGnd".into(), false);
+        let pg_pos = canvas.scene().pin_scene(&pin_g).expect("PinG visible");
+        let g_pos = canvas.scene().pin_scene(&gnd_pin).expect("Gnd pin");
+        canvas
+            .scene_mut()
+            .connect_pins(&pin_g, pg_pos, &gnd_pin, g_pos);
+        assert_eq!(canvas.scene().wires().len(), 1);
+
+        // Re-check connectGnd: PinG is hidden again and the attached wire is deleted.
+        canvas.set_prop_bool_for(&id, "connectGnd".into(), true);
+        assert!(canvas.scene().pin_scene(&pin_g).is_none());
+        assert_eq!(canvas.scene().wires().len(), 0);
+    }
+
+    // 2. Legacy circuit with default/true connectGnd and a wired PinG auto-disables connectGnd on load.
+    let legacy_xml = r#"<circuit version="2.0.0">
+<item itemtype="Oscope" CircId="SC" Pos="200,0" />
+<item itemtype="Ground" CircId="G1" Pos="80,80" />
+<item itemtype="Connector" CircId="c1" startpinid="SC-PinG" endpinid="G1-Gnd" pointList="112,64,80,64" />
+</circuit>"#;
+    let scene = Scene::from_circ1(legacy_xml).expect("legacy load");
+    let sc = scene.item_by_id("SC").expect("SC item");
+    assert_eq!(sc.prop_bool("connectGnd"), Some(false));
+    assert!(scene.pin_scene("SC-PinG").is_some());
+    assert_eq!(scene.wires().len(), 1);
+}

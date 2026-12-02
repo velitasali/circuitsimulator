@@ -1,6 +1,6 @@
 //! 8-channel digital logic analyzer.
 
-use super::component::stamp_to_ground;
+use super::component;
 use super::drawable::{Drawable, paint_lanalizer, plot_layout};
 use super::props::{
     PropDef, PropError, PropValue, expect_bool, expect_float, expect_int, expect_string,
@@ -11,6 +11,7 @@ use crate::canvas::PinGeom;
 use crate::canvas::Rect;
 use crate::canvas::draw::{Draw, PaintCtx};
 use crate::elements::Kind;
+use crate::instruments;
 use crate::matrix::CircMatrix;
 
 const MIN_IMPED_OHMS: f64 = 1e3;
@@ -303,6 +304,20 @@ impl Component for LogicAnalyzer {
             p
         };
 
+        const CONNECT_GND: PropDef<LogicAnalyzer> = {
+            let mut p = PropDef::bool(
+                "connectGnd",
+                "Connect to ground",
+                LogicAnalyzer::get_connect_gnd,
+                LogicAnalyzer::set_connect_gnd,
+            )
+            .with_info(
+                "If yes, reference channels to ground internally and hide the GND pin.\nAny wire already connected to GND will be deleted.",
+            );
+            p.structural = true;
+            p
+        };
+
         static PROPS: &[PropDef<LogicAnalyzer>] = &[
             BASIC_X,
             BASIC_Y,
@@ -314,12 +329,7 @@ impl Component for LogicAnalyzer {
                 LogicAnalyzer::get_buffer_size,
                 LogicAnalyzer::set_buffer_size,
             ).with_info("Sample buffer depth in points."),
-            PropDef::bool(
-                "connectGnd",
-                "Connect to ground",
-                LogicAnalyzer::get_connect_gnd,
-                LogicAnalyzer::set_connect_gnd,
-            ).with_info("Internal reference connection to ground."),
+            CONNECT_GND,
             PropDef::float(
                 "InputImped",
                 "Impedance",
@@ -328,7 +338,7 @@ impl Component for LogicAnalyzer {
                 MAX_IMPED_OHMS,
                 LogicAnalyzer::get_input_imped,
                 LogicAnalyzer::set_input_imped,
-            ).with_info("Impedance of the input pins."),
+            ).with_info("Input impedance of each channel pin."),
             TEST_TIME,
             DO_TEST,
             PropDef::bool(
@@ -398,7 +408,12 @@ impl Component for LogicAnalyzer {
     }
 
     fn pin_geoms(&self) -> Vec<CompPin> {
-        la_pins().iter().map(CompPin::from).collect()
+        let pins = if self.connect_gnd {
+            &LA_PINS[..8]
+        } else {
+            &LA_PINS[..]
+        };
+        pins.iter().map(CompPin::from).collect()
     }
 
     fn body(&self) -> Rect {
@@ -434,14 +449,24 @@ impl Component for LogicAnalyzer {
 
 impl Stampable for LogicAnalyzer {
     fn stamp(&self, matrix: &mut CircMatrix, pin_nodes: &[usize], _dt: f64) {
+        let admit = instruments::plot_input_admit(self.input_imped);
+        let n = matrix.n();
         if self.connect_gnd {
-            let admit = if self.input_imped > 0.0 {
-                1.0 / (self.input_imped * 1e6)
-            } else {
-                crate::instruments::PLOT_INPUT_ADMIT
-            };
             for i in 0..8 {
-                stamp_to_ground(matrix, pin_nodes, i, 0.0, admit);
+                if let Some(a) = component::pin_node(pin_nodes, i, n) {
+                    matrix.add_matrix(a, a, admit);
+                }
+            }
+        } else if let Some(b) = component::pin_node(pin_nodes, 8, n) {
+            for i in 0..8 {
+                if let Some(a) = component::pin_node(pin_nodes, i, n)
+                    && a != b
+                {
+                    matrix.add_matrix(a, a, admit);
+                    matrix.add_matrix(b, b, admit);
+                    matrix.add_matrix(a, b, -admit);
+                    matrix.add_matrix(b, a, -admit);
+                }
             }
         }
     }
@@ -467,6 +492,7 @@ impl Drawable for LogicAnalyzer {
             self.basic_y,
             &tunnels,
             live.as_ref(),
+            !self.connect_gnd,
             ctx.scale,
         );
         true
@@ -492,10 +518,15 @@ mod tests {
 
     #[test]
     fn default_logic_analyzer() {
-        let la = LogicAnalyzer::default();
+        let mut la = LogicAnalyzer::default();
         assert_eq!(la.type_id(), "LogicAnalyzer");
-        assert_eq!(la.pin_geoms().len(), 8);
         assert!(la.connect_gnd);
+        assert_eq!(la.pin_geoms().len(), 8);
+        assert!(la.pin_geoms().iter().all(|p| p.suffix != "-PinG"));
+        let ch = la.set_prop("connectGnd", PropValue::Bool(false)).unwrap();
+        assert!(ch.structural);
+        assert_eq!(la.pin_geoms().len(), 9);
+        assert!(la.pin_geoms().iter().any(|p| p.suffix == "-PinG"));
         assert_eq!(la.input_imped, 10.0);
     }
 
@@ -526,7 +557,7 @@ mod tests {
     }
 }
 
-const LA_PINS: [PinGeom; 8] = [
+const LA_PINS: [PinGeom; 9] = [
     PinGeom {
         suffix: "-Pin0",
         x: -88.0,
@@ -591,8 +622,12 @@ const LA_PINS: [PinGeom; 8] = [
         length: 8.0,
         direction: Some(PinDirection::In),
     },
+    PinGeom {
+        suffix: "-PinG",
+        x: -88.0,
+        y: 64.0,
+        angle: 180,
+        length: 8.0,
+        direction: None,
+    },
 ];
-
-fn la_pins() -> &'static [PinGeom] {
-    &LA_PINS
-}

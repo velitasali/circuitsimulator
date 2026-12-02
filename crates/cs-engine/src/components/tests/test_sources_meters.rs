@@ -150,6 +150,7 @@ fn test_oscope_reticle_zoom_invariant_width() {
                 &[f64; 4],
                 i32,
                 &[bool; 4],
+                bool,
                 f64,
             );
         rec.ops

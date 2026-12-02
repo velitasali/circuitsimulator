@@ -309,7 +309,11 @@ impl Circuit {
                     out.push((c.id.clone(), true, groups));
                 }
                 Kind::LAnalizer { .. } => {
-                    let groups = (0..8).map(|i| self.pin_group(&c.plot_pin(i))).collect();
+                    let mut groups = Vec::with_capacity(9);
+                    for i in 0..8 {
+                        groups.push(self.pin_group(&c.plot_pin(i)));
+                    }
+                    groups.push(self.pin_group(&c.plot_gnd_pin()));
                     out.push((c.id.clone(), false, groups));
                 }
                 _ => {}
@@ -328,9 +332,9 @@ impl Circuit {
                 continue;
             };
             let nch = if *is_scope { 4 } else { 8 };
-            // Scope samples are channel minus the ground pin. A new ground
+            // Plot samples are channel minus the ground pin. A new ground
             // reference makes every channel's stored waveform stale.
-            let gnd_moved = *is_scope && old.get(4) != groups.get(4);
+            let gnd_moved = old.get(nch) != groups.get(nch);
             let sampler = if *is_scope {
                 self.instruments.scopes.get_mut(id)
             } else {

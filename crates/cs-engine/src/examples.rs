@@ -49,7 +49,6 @@ const RC_LOWPASS: &str = circuit!(
 <item itemtype="Capacitor" CircId="C1" Capacitance="1 µF" Pos="240,48" />
 <item itemtype="Ground" CircId="GND" Pos="280,64" />
 <item itemtype="Oscope" CircId="SC" Pos="480,160" />
-<item itemtype="Ground" CircId="GNDS" Pos="392,256" />
 <item itemtype="Connector" CircId="c1" startpinid="WG-outnod" endpinid="NIN-0" pointList="64,48,104,48" />
 <item itemtype="Connector" CircId="c2" startpinid="NIN-1" endpinid="R1-lPin" pointList="104,48,136,48" />
 <item itemtype="Connector" CircId="c3" startpinid="R1-rPin" endpinid="NOUT-0" pointList="168,48,192,48" />
@@ -57,7 +56,6 @@ const RC_LOWPASS: &str = circuit!(
 <item itemtype="Connector" CircId="c5" startpinid="C1-rPin" endpinid="GND-Gnd" pointList="256,48,280,48" />
 <item itemtype="Connector" CircId="c6" startpinid="NIN-2" endpinid="SC-Pin0" pointList="104,48,104,112,392,112" />
 <item itemtype="Connector" CircId="c7" startpinid="NOUT-2" endpinid="SC-Pin1" pointList="192,48,192,144,392,144" />
-<item itemtype="Connector" CircId="c8" startpinid="SC-PinG" endpinid="GNDS-Gnd" pointList="392,224,392,240" />
 </circuit>
 "#
 );
@@ -73,7 +71,6 @@ const OPAMP_GAIN: &str = circuit!(
 <item itemtype="Resistor" CircId="RG" Resistance="1 kΩ" Pos="416,80" />
 <item itemtype="Ground" CircId="GND" Pos="456,96" />
 <item itemtype="Oscope" CircId="SC" Pos="568,56" />
-<item itemtype="Ground" CircId="GNDS" Pos="480,156" />
 <item itemtype="Connector" CircId="c1" startpinid="WG-outnod" endpinid="VIN-0" pointList="64,72,140,72" />
 <item itemtype="Connector" CircId="c2" startpinid="VIN-1" endpinid="U1-inputNinv" pointList="140,72,216,72" />
 <item itemtype="Connector" CircId="c3" startpinid="U1-output" endpinid="OUT-0" pointList="264,80,288,80" />
@@ -84,7 +81,6 @@ const OPAMP_GAIN: &str = circuit!(
 <item itemtype="Connector" CircId="c8" startpinid="FB-2" endpinid="U1-inputInv" pointList="368,80,368,120,200,120,200,88,216,88" />
 <item itemtype="Connector" CircId="c9" startpinid="VIN-2" endpinid="SC-Pin0" pointList="140,72,140,8,480,8" />
 <item itemtype="Connector" CircId="c10" startpinid="OUT-2" endpinid="SC-Pin1" pointList="288,80,288,40,480,40" />
-<item itemtype="Connector" CircId="c11" startpinid="SC-PinG" endpinid="GNDS-Gnd" pointList="480,120,480,140" />
 </circuit>
 "#
 );
@@ -113,7 +109,6 @@ const HALF_WAVE: &str = circuit!(
 <item itemtype="Resistor" CircId="R1" Resistance="1 kΩ" Pos="240,64" />
 <item itemtype="Ground" CircId="GND" Pos="280,80" />
 <item itemtype="Oscope" CircId="SC" Pos="480,176" />
-<item itemtype="Ground" CircId="GNDS" Pos="392,272" />
 <item itemtype="Connector" CircId="c1" startpinid="WG-outnod" endpinid="SRC-0" pointList="64,64,104,64" />
 <item itemtype="Connector" CircId="c2" startpinid="SRC-1" endpinid="D1-lPin" pointList="104,64,136,64" />
 <item itemtype="Connector" CircId="c3" startpinid="D1-rPin" endpinid="LOAD-0" pointList="168,64,192,64" />
@@ -121,7 +116,6 @@ const HALF_WAVE: &str = circuit!(
 <item itemtype="Connector" CircId="c5" startpinid="R1-rPin" endpinid="GND-Gnd" pointList="256,64,280,64" />
 <item itemtype="Connector" CircId="c6" startpinid="SRC-2" endpinid="SC-Pin0" pointList="104,64,104,128,392,128" />
 <item itemtype="Connector" CircId="c7" startpinid="LOAD-2" endpinid="SC-Pin1" pointList="192,64,192,160,392,160" />
-<item itemtype="Connector" CircId="c8" startpinid="SC-PinG" endpinid="GNDS-Gnd" pointList="392,240,392,256" />
 </circuit>
 "#
 );

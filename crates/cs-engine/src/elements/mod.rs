@@ -9,6 +9,7 @@ pub mod volt_reg;
 
 use crate::CERO_DOUB;
 use crate::digital::{FlipFlopState, GateState, LatchState, McuPinState, TestUnitState};
+use crate::instruments;
 use crate::mcu::{McuComp, McuItemSpec};
 use crate::net::ENode;
 use crate::qemu::QemuComp;
@@ -633,7 +634,7 @@ pub struct PinCache {
     pub voltreg_in: Option<usize>,
     pub voltreg_out: Option<usize>,
     pub voltreg_ref: Option<usize>,
-    pub oscope_gnd: Option<usize>,
+    pub plot_gnd: Option<usize>,
     pub oscope_pins: [Option<usize>; 4],
     pub la_pins: [Option<usize>; 8],
     pub mux_en: Option<usize>,
@@ -1546,24 +1547,100 @@ impl Kind {
                     connect_gnd,
                     input_imped,
                     ..
+                },
+                _,
+            ) => {
+                let admit = instruments::plot_input_admit(*input_imped);
+                if *connect_gnd {
+                    return match suffix {
+                        PinSuffix::IndexedPin(ch) if ch < 4 => {
+                            let vp = cache.oscope_pins[ch]
+                                .and_then(|n| nodes.get(n))
+                                .map(|nd| nd.volt)
+                                .or_else(|| pin_volt(pin))
+                                .unwrap_or(0.0);
+                            Some(-vp * admit)
+                        }
+                        _ => Some(0.0),
+                    };
                 }
-                | Kind::LAnalizer {
+                let Some(g) = cache.plot_gnd else {
+                    return Some(0.0);
+                };
+                let vg = nodes.get(g).map(|nd| nd.volt).unwrap_or(0.0);
+                match suffix {
+                    PinSuffix::Named("PinG") => {
+                        let mut i_out = 0.0;
+                        for &p in &cache.oscope_pins {
+                            if let Some(n) = p
+                                && n != g
+                            {
+                                let vp = nodes.get(n).map(|nd| nd.volt).unwrap_or(0.0);
+                                i_out += (vp - vg) * admit;
+                            }
+                        }
+                        Some(i_out)
+                    }
+                    PinSuffix::IndexedPin(ch) if ch < 4 => {
+                        let vp = cache.oscope_pins[ch]
+                            .and_then(|n| nodes.get(n))
+                            .map(|nd| nd.volt)
+                            .or_else(|| pin_volt(pin))
+                            .unwrap_or(0.0);
+                        Some((vg - vp) * admit)
+                    }
+                    _ => Some(0.0),
+                }
+            }
+            (
+                Kind::LAnalizer {
                     connect_gnd,
                     input_imped,
                     ..
                 },
                 _,
             ) => {
-                if !*connect_gnd {
-                    return Some(0.0);
+                let admit = instruments::plot_input_admit(*input_imped);
+                if *connect_gnd {
+                    return match suffix {
+                        PinSuffix::IndexedPin(ch) if ch < 8 => {
+                            let vp = cache.la_pins[ch]
+                                .and_then(|n| nodes.get(n))
+                                .map(|nd| nd.volt)
+                                .or_else(|| pin_volt(pin))
+                                .unwrap_or(0.0);
+                            Some(-vp * admit)
+                        }
+                        _ => Some(0.0),
+                    };
                 }
-                let admit = if *input_imped > 0.0 {
-                    1.0 / (*input_imped * 1e6)
-                } else {
-                    crate::instruments::PLOT_INPUT_ADMIT
+                let Some(g) = cache.plot_gnd else {
+                    return Some(0.0);
                 };
-                let v = pin_volt(pin).unwrap_or(0.0);
-                Some(-v * admit)
+                let vg = nodes.get(g).map(|nd| nd.volt).unwrap_or(0.0);
+                match suffix {
+                    PinSuffix::Named("PinG") => {
+                        let mut i_out = 0.0;
+                        for &p in &cache.la_pins {
+                            if let Some(n) = p
+                                && n != g
+                            {
+                                let vp = nodes.get(n).map(|nd| nd.volt).unwrap_or(0.0);
+                                i_out += (vp - vg) * admit;
+                            }
+                        }
+                        Some(i_out)
+                    }
+                    PinSuffix::IndexedPin(ch) if ch < 8 => {
+                        let vp = cache.la_pins[ch]
+                            .and_then(|n| nodes.get(n))
+                            .map(|nd| nd.volt)
+                            .or_else(|| pin_volt(pin))
+                            .unwrap_or(0.0);
+                        Some((vg - vp) * admit)
+                    }
+                    _ => Some(0.0),
+                }
             }
             (Kind::Gate(g), _) => {
                 for p in g

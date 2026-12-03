@@ -145,6 +145,7 @@ pub fn classify_line(line: &str) -> LogLevel {
         || lower.starts_with("simulation started")
         || lower.starts_with("simulation stopped")
         || lower.starts_with("simulation paused")
+        || lower.starts_with("simulation resumed")
         || lower.starts_with("starting debug session")
         || lower.starts_with("debug session started")
         || lower.starts_with("reset")
@@ -743,5 +744,35 @@ mod tests {
 
         let blank_middle: Vec<&str> = split_log_lines("a\n\nb").collect();
         assert_eq!(blank_middle, vec!["a", "", "b"]);
+    }
+
+    #[test]
+    fn classify_simulation_stop_summary_lines() {
+        assert_eq!(classify_line("Simulation stopped"), LogLevel::Info);
+        assert_eq!(classify_line("Simulation resumed"), LogLevel::Info);
+        assert_eq!(
+            classify_line("  Sim time: 1.25 s | Wall time: 1.28 s | Avg speed: 97.7%"),
+            LogLevel::Stdout
+        );
+        assert_eq!(
+            classify_line("  Debugged MCU: U1 (mega328) | Firmware: blink.hex | Clock: 16 MHz"),
+            LogLevel::Stdout
+        );
+        let debug_line =
+            "  Debug state: blink.ino:42 (PC 0x004a, paused at breakpoint) | Breakpoints: 2";
+        assert_eq!(classify_line(debug_line), LogLevel::Stdout);
+        assert_eq!(
+            parse_location_from_line(debug_line),
+            Some(("blink.ino".to_string(), 42))
+        );
+        assert_eq!(
+            classify_line("  Warning: Overloads: 1 warning, 1 crashed (led-1, led-2)"),
+            LogLevel::Warning
+        );
+        assert_eq!(
+            classify_line("  Warning: Non-convergence occurred 3 times"),
+            LogLevel::Warning
+        );
+        assert_eq!(classify_line("  Error: Singular matrix"), LogLevel::Error);
     }
 }

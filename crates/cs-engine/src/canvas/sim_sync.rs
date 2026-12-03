@@ -1,37 +1,92 @@
 //! Simulation synchronization, runtime stepping loop, MCU cosimulation, and instruments.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::Circuit;
 use crate::canvas::dirty;
 use crate::canvas::events::Change;
-use crate::canvas::scene::Part;
+use crate::canvas::scene::{Part, ProgrammableDevice};
 use crate::canvas::{Canvas, Point, with_pin_id, with_pin_id_idx};
 use crate::components::drawable;
 use crate::components::{ShapeKind, Subcircuit};
-use crate::debug::DebugSession;
+use crate::debug::{BreakReason, DebugSession, DebugState};
 use crate::elements::Kind;
 use crate::elements::pins::{
     PIN_IN0, PIN_IN1, PIN_IN2, PIN_IN3, PIN_IN4, PIN_IN5, PIN_INPIN, PIN_LEFT, PIN_RGB_B,
     PIN_RGB_G, PIN_RGB_R, PIN_RIGHT,
 };
 use crate::instruments;
+use crate::logging;
 use crate::overload::{self, ItemOverloadState};
+use crate::package;
 use crate::subcircuit;
+use crate::units;
+
+/// Runtime metrics and context accumulated during a single simulation session
+/// so a concise summary can be logged when simulation stops.
+#[derive(Clone, Debug)]
+pub(crate) struct SimSession {
+    pub started_at: Instant,
+    pub paused_at: Option<Instant>,
+    pub paused_duration: Duration,
+    pub accumulated_sim_ps: u64,
+    pub debug_used: bool,
+    pub debug_target_uid: Option<String>,
+    pub non_convergence_warnings: u32,
+    pub solve_errors: u32,
+    pub overloaded_items: BTreeMap<String, bool>,
+}
+
+impl SimSession {
+    pub(crate) fn start(debug_used: bool, debug_target_uid: Option<String>) -> Self {
+        Self {
+            started_at: Instant::now(),
+            paused_at: None,
+            paused_duration: Duration::ZERO,
+            accumulated_sim_ps: 0,
+            debug_used,
+            debug_target_uid,
+            non_convergence_warnings: 0,
+            solve_errors: 0,
+            overloaded_items: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn record_pause(&mut self) {
+        if self.paused_at.is_none() {
+            self.paused_at = Some(Instant::now());
+        }
+    }
+
+    pub(crate) fn record_resume(&mut self) {
+        if let Some(paused_at) = self.paused_at.take() {
+            self.paused_duration = self.paused_duration.saturating_add(paused_at.elapsed());
+        }
+    }
+}
 
 impl Canvas {
     pub fn power_on(&mut self) -> Change {
         if self.board_layout.is_some() {
             self.exit_board_layout();
         }
-        if DebugSession::is_active_global() && !DebugSession::global().has_symbols() {
+        let debug_active = DebugSession::is_active_global();
+        if debug_active && !DebugSession::global().has_symbols() {
             let uid = self.active_device_id.as_deref().unwrap_or("");
             if let Some(firm) = self.firmware_path_for(uid) {
                 load_companion_elf(&firm);
             }
         }
+        let debug_target_uid = if debug_active {
+            let devices = self.collect_programmable_devices(self.active_device_id.as_deref());
+            self.active_debug_target_uid(&devices)
+        } else {
+            None
+        };
+        self.sim_session = Some(SimSession::start(debug_active, debug_target_uid));
         self.sim_running = true;
         self.sim_paused = false;
         let mut circuit = self.scene.to_circuit();
@@ -42,7 +97,7 @@ impl Canvas {
         circuit.la_threshold_f = self.la_threshold_f;
         circuit.la_trigger = self.la_trigger;
         circuit.set_wire_scopes(self.wire_scope_specs());
-        crate::logging::log_sim(format!(
+        logging::log_sim(format!(
             "Simulation started: {} components, {} wires",
             self.scene.items().len(),
             self.scene.wires().len()
@@ -74,7 +129,7 @@ impl Canvas {
 
     /// SIGSTOP live QEMU children (circuit pause).
     pub fn pause_qemu(&mut self) {
-        crate::logging::log_sim("Simulation paused");
+        logging::log_sim("Simulation paused");
         if let Some(c) = self.running.as_mut() {
             c.pause_qemu();
         }
@@ -82,7 +137,7 @@ impl Canvas {
 
     /// SIGCONT live QEMU children (circuit resume).
     pub fn resume_qemu(&mut self) {
-        crate::logging::log_sim("Simulation resumed");
+        logging::log_sim("Simulation resumed");
         if let Some(c) = self.running.as_mut() {
             c.resume_qemu();
         }
@@ -94,6 +149,9 @@ impl Canvas {
             return Change::default();
         }
         self.sim_paused = true;
+        if let Some(sess) = self.sim_session.as_mut() {
+            sess.record_pause();
+        }
         if DebugSession::is_active_global() && !DebugSession::is_paused_global() {
             DebugSession::global().pause();
         }
@@ -111,6 +169,9 @@ impl Canvas {
             return Change::default();
         }
         self.sim_paused = false;
+        if let Some(sess) = self.sim_session.as_mut() {
+            sess.record_resume();
+        }
         if DebugSession::is_active_global() && DebugSession::is_paused_global() {
             DebugSession::global().resume();
         }
@@ -129,6 +190,9 @@ impl Canvas {
             return Change::default();
         }
         self.sim_paused = false;
+        if let Some(sess) = self.sim_session.as_mut() {
+            sess.record_resume();
+        }
         self.resume_qemu();
         Change {
             sim: true,
@@ -150,7 +214,7 @@ impl Canvas {
             self.publish_mcu_snap();
             return Change::default();
         }
-        crate::logging::log_sim("Simulation stopped");
+        logging::log_sim(self.format_stop_summary());
         DebugSession::global().stop();
         if let Some(c) = self.running.as_ref() {
             self.scene.capture_mcus_from(c);
@@ -166,6 +230,7 @@ impl Canvas {
         }
         self.sim_running = false;
         self.sim_paused = false;
+        self.sim_session = None;
         self.running = None;
         self.pin_volts.clear();
         self.wire_currents.clear();
@@ -208,6 +273,24 @@ impl Canvas {
     pub(crate) fn tick_with_fps(&mut self, fps: u64) -> Change {
         if !self.sim_running {
             return Change::default();
+        }
+        if DebugSession::is_active_global() {
+            let needs_uid = self
+                .sim_session
+                .as_ref()
+                .is_some_and(|s| s.debug_target_uid.is_none());
+            let uid = if needs_uid {
+                let devices = self.collect_programmable_devices(self.active_device_id.as_deref());
+                self.active_debug_target_uid(&devices)
+            } else {
+                None
+            };
+            if let Some(sess) = self.sim_session.as_mut() {
+                sess.debug_used = true;
+                if sess.debug_target_uid.is_none() {
+                    sess.debug_target_uid = uid;
+                }
+            }
         }
         let mut c = Change::default();
         if self.sim_warning_ticks > 0 {
@@ -406,6 +489,13 @@ impl Canvas {
                 s.stop();
             }
         }
+        if let Some(prev) = self.running.as_ref()
+            && let Some(sess) = self.sim_session.as_mut()
+        {
+            sess.accumulated_sim_ps = sess
+                .accumulated_sim_ps
+                .saturating_add(prev.circ_time.saturating_sub(1));
+        }
         let r = circuit.solve();
         self.running = Some(circuit);
         self.publish_solution(r)
@@ -559,10 +649,13 @@ impl Canvas {
                 c
             }
             Err(crate::Error::NotConverged) => {
+                if let Some(sess) = self.sim_session.as_mut() {
+                    sess.non_convergence_warnings = sess.non_convergence_warnings.saturating_add(1);
+                }
                 let warn_str = "NonLinear Not Converging".to_string();
                 let warn_changed = self.sim_warning.as_deref() != Some(&warn_str);
                 if warn_changed {
-                    crate::logging::log_sim("Warning: NonLinear Not Converging");
+                    logging::log_sim("Warning: NonLinear Not Converging");
                 }
                 self.sim_warning = Some(warn_str);
                 self.sim_warning_ticks = 10;
@@ -577,6 +670,9 @@ impl Canvas {
                 }
             }
             Err(e) => {
+                if let Some(sess) = self.sim_session.as_mut() {
+                    sess.solve_errors = sess.solve_errors.saturating_add(1);
+                }
                 let had_data = !self.pin_volts.is_empty()
                     || !self.wire_currents.is_empty()
                     || !self.pin_directions.is_empty()
@@ -595,7 +691,7 @@ impl Canvas {
                 let err_str = e.to_string();
                 let error_changed = self.sim_error.as_deref() != Some(&err_str);
                 if error_changed {
-                    crate::logging::log_sim(format!("ERROR: {err_str}"));
+                    logging::log_sim(format!("ERROR: {err_str}"));
                 }
                 self.sim_error = Some(err_str);
                 if had_data {
@@ -679,6 +775,12 @@ impl Canvas {
     }
 
     pub fn log_overload(&mut self, comp_uid: &str, text: String, crashed: bool) {
+        if let Some(sess) = self.sim_session.as_mut() {
+            sess.overloaded_items
+                .entry(comp_uid.to_string())
+                .and_modify(|c| *c |= crashed)
+                .or_insert(crashed);
+        }
         if let Some(pos) = self
             .overload_log
             .iter()
@@ -2825,5 +2927,390 @@ fn load_companion_elf(firmware: &Path) {
         if session.load_elf_if_changed(&cand) {
             return;
         }
+    }
+}
+
+impl Canvas {
+    fn active_debug_target_uid(&self, devices: &[ProgrammableDevice]) -> Option<String> {
+        if let Some(aid) = self.active_device_id.as_deref()
+            && !aid.is_empty()
+        {
+            if let Some(dev) = devices.iter().find(|d| d.uid == aid || d.id == aid) {
+                return Some(dev.uid.clone());
+            }
+            return Some(aid.to_string());
+        }
+        devices
+            .iter()
+            .find(|d| d.is_active)
+            .or_else(|| devices.first())
+            .map(|d| d.uid.clone())
+    }
+
+    fn firmware_display_name(&self, uid: &str, raw_firmware: Option<&str>) -> Option<String> {
+        if let Some(path) = self.firmware_path_for(uid) {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+        let raw = raw_firmware?.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let name = Path::new(raw)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| raw.to_string());
+        (!name.is_empty()).then_some(name)
+    }
+
+    pub(crate) fn format_stop_summary(&self) -> String {
+        self.format_stop_summary_with_debug(
+            DebugSession::global(),
+            DebugSession::is_active_global(),
+        )
+    }
+
+    pub(crate) fn format_stop_summary_with_debug(
+        &self,
+        debug_session: &DebugSession,
+        debug_active_now: bool,
+    ) -> String {
+        let mut lines = vec!["Simulation stopped".to_string()];
+
+        // 1. Simulation time, wall-clock duration, and average speed.
+        let current_sim_ps = self
+            .running
+            .as_ref()
+            .map(|c| c.circ_time.saturating_sub(1))
+            .unwrap_or(0);
+        let total_sim_ps = self
+            .sim_session
+            .as_ref()
+            .map(|s| s.accumulated_sim_ps.saturating_add(current_sim_ps))
+            .unwrap_or(current_sim_ps);
+
+        let mut time_parts = vec![format!(
+            "Sim time: {}",
+            format_sim_duration_ps(total_sim_ps)
+        )];
+        if let Some(sess) = self.sim_session.as_ref() {
+            let wall_total = sess.started_at.elapsed();
+            let mut paused_total = sess.paused_duration;
+            if let Some(paused_at) = sess.paused_at {
+                paused_total = paused_total.saturating_add(paused_at.elapsed());
+            }
+            let active_wall = wall_total.saturating_sub(paused_total);
+            if paused_total >= Duration::from_millis(1) {
+                time_parts.push(format!(
+                    "Wall time: {} (paused {})",
+                    format_wall_duration(wall_total),
+                    format_wall_duration(paused_total)
+                ));
+            } else {
+                time_parts.push(format!("Wall time: {}", format_wall_duration(wall_total)));
+            }
+            if total_sim_ps > 0 && active_wall.as_secs_f64() > 0.0 {
+                let sim_s = total_sim_ps as f64 / 1e12;
+                let avg_speed = (sim_s / active_wall.as_secs_f64()) * 100.0;
+                let target_speed = self.scene.settings().speed_percent();
+                if (target_speed - 100.0).abs() > 0.05 {
+                    time_parts.push(format!(
+                        "Avg speed: {:.1}% (target {})",
+                        avg_speed,
+                        format_target_speed(target_speed)
+                    ));
+                } else {
+                    time_parts.push(format!("Avg speed: {:.1}%", avg_speed));
+                }
+            }
+        }
+        lines.push(format!("  {}", time_parts.join(" | ")));
+
+        // 2. MCU(s) and Debugged MCU context.
+        let devices = self.collect_programmable_devices(self.active_device_id.as_deref());
+        let debug_used =
+            debug_active_now || self.sim_session.as_ref().is_some_and(|s| s.debug_used);
+        let debug_uid = if debug_used {
+            self.sim_session
+                .as_ref()
+                .and_then(|s| s.debug_target_uid.clone())
+                .or_else(|| self.active_debug_target_uid(&devices))
+        } else {
+            None
+        };
+
+        let mut debug_lines = Vec::new();
+        let mut other_mcu_lines = Vec::new();
+        let mut qemu_errors = Vec::new();
+
+        for dev in &devices {
+            let display = format_device_display(dev);
+            let sim_id = self.resolve_sim_mcu_id(&dev.uid);
+            let is_debugged = debug_uid.as_deref() == Some(dev.uid.as_str())
+                || debug_uid.as_deref() == Some(dev.id.as_str());
+
+            let mut firmware: Option<String> = None;
+            let mut clock: Option<String> = None;
+            let mut pc: Option<u32> = None;
+            let mut is_qemu = false;
+
+            if let Some(circuit) = self.running.as_ref() {
+                if let Some((_, m)) = circuit.mcus().find(|(id, _)| *id == sim_id) {
+                    firmware = self.firmware_display_name(&dev.uid, m.firmware.as_deref());
+                    if m.device.freq > 0.0 {
+                        clock = Some(units::format_si(m.device.freq, "Hz"));
+                    }
+                    pc = Some(m.device.pc());
+                } else if let Some((_, q)) = circuit.qemu_devices().find(|(id, _)| *id == sim_id) {
+                    is_qemu = true;
+                    firmware = self.firmware_display_name(
+                        &dev.uid,
+                        (!q.firmware.is_empty()).then_some(q.firmware.as_str()),
+                    );
+                    if is_debugged && debug_session.is_remote_attached() {
+                        pc = Some(debug_session.remote_pc());
+                    }
+                    if let Some(err) = q.last_error.as_ref() {
+                        qemu_errors.push(format!("  Error: QEMU ({display}): {err}"));
+                    }
+                }
+            }
+            if firmware.is_none() {
+                firmware = self.firmware_display_name(&dev.uid, None);
+            }
+
+            let qemu_tag = if is_qemu {
+                if is_debugged && debug_session.is_remote_attached() {
+                    " [QEMU/GDB]"
+                } else {
+                    " [QEMU]"
+                }
+            } else {
+                ""
+            };
+
+            let mut parts = vec![format!("{display}{qemu_tag}")];
+            if let Some(fw) = firmware {
+                parts.push(format!("Firmware: {fw}"));
+            }
+            if let Some(clk) = clock {
+                parts.push(format!("Clock: {clk}"));
+            }
+
+            if is_debugged {
+                if !debug_active_now {
+                    if let Some(p) = pc {
+                        parts.push(format!("PC: {}", format_pc(p, is_qemu)));
+                    }
+                    parts.push("debug detached before stop".to_string());
+                }
+                debug_lines.push(format!("  Debugged MCU: {}", parts.join(" | ")));
+
+                if debug_active_now {
+                    let dbg_pc = debug_session.last_pc().or(pc);
+                    let state = debug_session.state();
+                    let loc = debug_session.active_location().or_else(|| match &state {
+                        DebugState::Paused(BreakReason::Breakpoint { location, .. }) => {
+                            location.clone()
+                        }
+                        _ => None,
+                    });
+                    let bp_count = debug_session.breakpoint_count();
+                    let state_desc = format_debug_state(&state);
+
+                    let mut dbg_parts = Vec::new();
+                    let loc_str = loc.as_ref().map(|l| {
+                        let file = l
+                            .file
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| l.file.display().to_string());
+                        format!("{file}:{}", l.line)
+                    });
+                    match (loc_str, dbg_pc) {
+                        (Some(loc_s), Some(p)) => {
+                            dbg_parts.push(format!(
+                                "{loc_s} (PC {}, {state_desc})",
+                                format_pc(p, is_qemu)
+                            ));
+                        }
+                        (Some(loc_s), None) => {
+                            dbg_parts.push(format!("{loc_s} ({state_desc})"));
+                        }
+                        (None, Some(p)) => {
+                            dbg_parts.push(format!("PC {} ({state_desc})", format_pc(p, is_qemu)));
+                        }
+                        (None, None) => {
+                            dbg_parts.push(state_desc.to_string());
+                        }
+                    }
+                    if bp_count > 0 {
+                        dbg_parts.push(format!("Breakpoints: {bp_count}"));
+                    }
+                    debug_lines.push(format!("  Debug state: {}", dbg_parts.join(" | ")));
+                }
+            } else {
+                if let Some(p) = pc {
+                    parts.push(format!("PC: {}", format_pc(p, is_qemu)));
+                }
+                other_mcu_lines.push(format!("  MCU: {}", parts.join(" | ")));
+            }
+        }
+
+        lines.extend(debug_lines);
+        lines.extend(other_mcu_lines);
+
+        // 3. Diagnostics (only printed if overloads, warnings, or errors occurred).
+        if let Some(sess) = self.sim_session.as_ref() {
+            if !sess.overloaded_items.is_empty() {
+                let crashed_count = sess.overloaded_items.values().filter(|&&c| c).count();
+                let warn_count = sess.overloaded_items.len() - crashed_count;
+                let counts = match (warn_count, crashed_count) {
+                    (w, c) if w > 0 && c > 0 => {
+                        format!(
+                            "{w} {}, {c} crashed",
+                            if w == 1 { "warning" } else { "warnings" }
+                        )
+                    }
+                    (0, c) => format!("{c} crashed"),
+                    (w, 0) => format!("{w} {}", if w == 1 { "warning" } else { "warnings" }),
+                    _ => unreachable!(),
+                };
+                const MAX_LISTED: usize = 5;
+                let total = sess.overloaded_items.len();
+                let mut ids: Vec<&str> = sess
+                    .overloaded_items
+                    .keys()
+                    .take(MAX_LISTED)
+                    .map(String::as_str)
+                    .collect();
+                let extra = total.saturating_sub(MAX_LISTED);
+                let extra_str = if extra > 0 {
+                    format!("+{extra} more")
+                } else {
+                    String::new()
+                };
+                if !extra_str.is_empty() {
+                    ids.push(&extra_str);
+                }
+                lines.push(format!(
+                    "  Warning: Overloads: {counts} ({})",
+                    ids.join(", ")
+                ));
+            }
+            if sess.non_convergence_warnings > 0 {
+                let n = sess.non_convergence_warnings;
+                lines.push(format!(
+                    "  Warning: Non-convergence occurred {n} {}",
+                    if n == 1 { "time" } else { "times" }
+                ));
+            }
+        }
+        lines.extend(qemu_errors);
+        if let Some(err) = self.sim_error.as_deref() {
+            lines.push(format!("  Error: {err}"));
+        } else if let Some(sess) = self.sim_session.as_ref()
+            && sess.solve_errors > 0
+        {
+            let n = sess.solve_errors;
+            lines.push(format!(
+                "  Error: {n} solve {} occurred during session",
+                if n == 1 { "error" } else { "errors" }
+            ));
+        }
+
+        lines.join("\n")
+    }
+}
+
+fn format_hms(secs: f64) -> Option<String> {
+    if secs >= 3600.0 {
+        let total_s = secs.floor() as u64;
+        let hours = total_s / 3600;
+        let mins = (total_s % 3600) / 60;
+        let rem_s = secs - (hours * 3600 + mins * 60) as f64;
+        Some(format!("{hours}h {mins:02}m {rem_s:05.2}s"))
+    } else if secs >= 60.0 {
+        let total_s = secs.floor() as u64;
+        let mins = total_s / 60;
+        let rem_s = secs - (mins * 60) as f64;
+        Some(format!("{mins}m {rem_s:05.2}s"))
+    } else {
+        None
+    }
+}
+
+fn format_sim_duration_ps(ps: u64) -> String {
+    if ps == 0 {
+        return "0 s".to_string();
+    }
+    let secs = ps as f64 / 1e12;
+    format_hms(secs).unwrap_or_else(|| units::format_si_precision(secs, "s", 3))
+}
+
+fn format_wall_duration(dur: Duration) -> String {
+    let secs = dur.as_secs_f64();
+    if let Some(hms) = format_hms(secs) {
+        hms
+    } else if secs >= 1.0 {
+        format!("{secs:.2} s")
+    } else if secs >= 1e-3 {
+        format!("{:.1} ms", secs * 1e3)
+    } else {
+        format!("{} µs", dur.as_micros())
+    }
+}
+
+fn format_target_speed(pct: f64) -> String {
+    if (pct - pct.round()).abs() < 0.05 {
+        format!("{pct:.0}%")
+    } else {
+        format!("{pct:.1}%")
+    }
+}
+
+fn format_device_display(dev: &ProgrammableDevice) -> String {
+    let clean_kind = package::clean_chip_label(&dev.kind);
+    let kind_str = if !clean_kind.is_empty() {
+        clean_kind
+    } else {
+        dev.kind.as_str()
+    };
+    if !dev.label.is_empty() && !kind_str.is_empty() && !dev.label.eq_ignore_ascii_case(kind_str) {
+        format!("{} ({kind_str})", dev.label)
+    } else if !dev.label.is_empty() {
+        dev.label.clone()
+    } else if !kind_str.is_empty() {
+        kind_str.to_string()
+    } else {
+        dev.id.clone()
+    }
+}
+
+fn format_pc(pc: u32, is_qemu: bool) -> String {
+    if is_qemu || pc > 0xffff {
+        format!("0x{pc:08x}")
+    } else {
+        format!("0x{pc:04x}")
+    }
+}
+
+fn format_debug_state(state: &DebugState) -> &'static str {
+    match state {
+        DebugState::Idle => "idle",
+        DebugState::Running => "running",
+        DebugState::Paused(BreakReason::Breakpoint { .. }) => "paused at breakpoint",
+        DebugState::Paused(BreakReason::StepCompleted) => "paused after step",
+        DebugState::Paused(BreakReason::ManualPause) => "paused",
+        DebugState::Paused(BreakReason::Trap) => "paused on trap",
+        DebugState::Paused(BreakReason::Watchpoint { .. }) => "paused on watchpoint",
+        DebugState::SteppingInto
+        | DebugState::SteppingOver { .. }
+        | DebugState::SteppingOut { .. } => "stepping",
     }
 }

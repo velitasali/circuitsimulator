@@ -85,6 +85,13 @@ impl Circuit {
         })
     }
 
+    pub fn qemu_devices(&self) -> impl Iterator<Item = (&str, &QemuComp)> {
+        self.components.iter().filter_map(|c| match &c.kind {
+            Kind::QemuDevice(q) => Some((c.id.as_str(), q)),
+            _ => None,
+        })
+    }
+
     /// C++ `MCUMonitor::updateStep` snapshot of the first MCU or QEMU device.
     pub fn mcu_snap(&self) -> McuSnap {
         self.first_mcu()

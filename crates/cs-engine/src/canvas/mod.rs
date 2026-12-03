@@ -29,6 +29,7 @@ pub(crate) mod wire_tool;
 
 pub use crate::CircSettings;
 use crate::components::{ResizeAnchor, ResizeCorner};
+use crate::debug::DebugSession;
 use crate::elements::Kind;
 use crate::instruments::{self, SCOPE_CHANNELS, SCOPE_TIME_DIV_DEFAULT, WireScope};
 use crate::theme::ColorTheme;
@@ -63,6 +64,7 @@ pub use wire::{Wire, WireHit};
 use crate::{package, subcircuit};
 use drag::Drag;
 use history::{History, Snapshot};
+use sim_sync::SimSession;
 use viewport::Viewport as Vp;
 
 #[inline]
@@ -243,6 +245,7 @@ pub struct Canvas {
     pub(crate) wire_scope_view_w: f64,
     pub(crate) hovered_wire_scope_id: Option<String>,
     pub(crate) active_device_id: Option<String>,
+    pub(crate) sim_session: Option<SimSession>,
 }
 
 impl Default for Canvas {
@@ -348,6 +351,7 @@ impl Canvas {
             wire_scope_view_w: 320.0,
             hovered_wire_scope_id: None,
             active_device_id: None,
+            sim_session: None,
         }
     }
 
@@ -361,6 +365,12 @@ impl Canvas {
             let sim_target = self.active_sim_mcu_id();
             if let Some(c) = self.running.as_mut() {
                 c.debug_target_mcu = sim_target;
+            }
+            if let Some(sess) = self.sim_session.as_mut()
+                && DebugSession::is_active_global()
+            {
+                sess.debug_used = true;
+                sess.debug_target_uid = self.active_device_id.clone();
             }
             self.dirty.mark_full();
         }

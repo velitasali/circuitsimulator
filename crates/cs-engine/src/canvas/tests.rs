@@ -1,10 +1,13 @@
 //! Canvas unit and regression tests.
 
+use std::time::{Duration, Instant};
+
 use super::*;
 use crate::canvas::export::text;
 use crate::canvas::geom::to_grid as snap_point;
 use crate::canvas::scene::HitTarget;
 use crate::components::ComponentChange;
+use crate::debug::{BreakReason, DebugSession, SourceLocation};
 
 #[test]
 fn latch_trigger_none_drops_clock_wire() {
@@ -4714,4 +4717,142 @@ fn wire_scope_reuses_available_index_and_supports_rename() {
     assert_eq!(c.wire_scopes()[1].name, "V_in & \"Out\" <5V>");
     c.redo();
     assert_eq!(c.wire_scopes()[1].name, "Clock");
+}
+
+#[test]
+fn stop_summary_reports_sim_time_wall_time_pause_and_target_speed() {
+    let mut c = Canvas::with_demo_divider();
+    let mut s = c.circ_settings().clone();
+    s.steps_ps = 500_000; // 50% target speed
+    c.set_circ_settings(s);
+
+    c.power_on();
+    c.tick();
+    c.tick();
+
+    // Simulate 350ms total wall time with 250ms paused (100ms active) without sleeping.
+    if let Some(sess) = c.sim_session.as_mut() {
+        sess.started_at = Instant::now() - Duration::from_millis(350);
+        sess.paused_duration = Duration::from_millis(250);
+    }
+
+    let summary = c.format_stop_summary_with_debug(&DebugSession::default(), false);
+    assert!(
+        summary.starts_with("Simulation stopped\n"),
+        "unexpected header: {summary}"
+    );
+    assert!(
+        summary.contains("Sim time: "),
+        "missing sim time: {summary}"
+    );
+    assert!(
+        !summary.contains("Sim time: 0 s"),
+        "expected non-zero sim time after ticking: {summary}"
+    );
+    assert!(
+        summary.contains("Wall time: ") && summary.contains("paused 250.0 ms"),
+        "missing wall/pause time: {summary}"
+    );
+    assert!(
+        summary.contains("Avg speed: ") && summary.contains("(target 50%)"),
+        "missing avg/target speed: {summary}"
+    );
+    assert!(
+        !summary.contains("MCU:") && !summary.contains("Debugged MCU:"),
+        "analog circuit should not include MCU lines: {summary}"
+    );
+    c.power_off();
+    assert!(c.sim_session.is_none());
+}
+
+#[test]
+fn stop_summary_reports_mcu_and_debug_session_details() {
+    let mut c = Canvas::empty();
+    assert!(c.scene_add_component_spec("mega328,MCU", Point::zero()));
+    let mcu_id = c.scene.items()[0].id.clone();
+    if let Part::Mcu(mcu) = &mut c.scene.items_mut()[0].kind {
+        mcu.mcu.firmware = Some("firmware/blink.hex".to_string());
+    }
+    c.set_active_device_id(Some(mcu_id.clone()));
+
+    c.power_on();
+    c.tick();
+
+    // Non-debug session should list MCU with firmware, clock, and PC.
+    let no_dbg = c.format_stop_summary_with_debug(&DebugSession::default(), false);
+    assert!(
+        no_dbg.contains("  MCU: ") && no_dbg.contains("Firmware: blink.hex"),
+        "expected MCU & firmware line: {no_dbg}"
+    );
+    assert!(no_dbg.contains("Clock: "), "expected clock: {no_dbg}");
+    assert!(no_dbg.contains("PC: 0x"), "expected PC: {no_dbg}");
+    assert!(
+        !no_dbg.contains("Debugged MCU:"),
+        "non-debug session should not report Debugged MCU: {no_dbg}"
+    );
+
+    // Active debug session should promote to Debugged MCU + Debug state.
+    let dbg = DebugSession::default();
+    dbg.set_active(true);
+    dbg.add_breakpoint("src/blink.ino", 42);
+    dbg.add_breakpoint("src/blink.ino", 55);
+    dbg.set_paused_at(
+        0x004a,
+        BreakReason::Breakpoint {
+            address: 0x004a,
+            location: Some(SourceLocation::new("src/blink.ino", 42)),
+        },
+    );
+    dbg.set_last_pc(0x004a);
+
+    let with_dbg = c.format_stop_summary_with_debug(&dbg, true);
+    assert!(
+        with_dbg.contains("  Debugged MCU: ") && with_dbg.contains("Firmware: blink.hex"),
+        "expected Debugged MCU line: {with_dbg}"
+    );
+    assert!(
+        with_dbg.contains(
+            "  Debug state: blink.ino:42 (PC 0x004a, paused at breakpoint) | Breakpoints: 2"
+        ),
+        "unexpected debug state line: {with_dbg}"
+    );
+
+    // Detached before stop should still identify the debugged MCU.
+    if let Some(sess) = c.sim_session.as_mut() {
+        sess.debug_used = true;
+        sess.debug_target_uid = Some(mcu_id);
+    }
+    let detached = c.format_stop_summary_with_debug(&DebugSession::default(), false);
+    assert!(
+        detached.contains("  Debugged MCU: ") && detached.contains("debug detached before stop"),
+        "expected detached debug notice: {detached}"
+    );
+    c.power_off();
+}
+
+#[test]
+fn stop_summary_reports_overloads_warnings_and_errors() {
+    let mut c = Canvas::with_demo_divider();
+    c.power_on();
+    c.log_overload("led-1", "led-1: Overcurrent".to_string(), false);
+    c.log_overload("led-2", "led-2: Overcurrent".to_string(), true);
+    if let Some(sess) = c.sim_session.as_mut() {
+        sess.non_convergence_warnings = 3;
+    }
+    c.sim_error = Some("Singular matrix".to_string());
+
+    let summary = c.format_stop_summary_with_debug(&DebugSession::default(), false);
+    assert!(
+        summary.contains("  Warning: Overloads: 1 warning, 1 crashed (led-1, led-2)"),
+        "expected overload summary: {summary}"
+    );
+    assert!(
+        summary.contains("  Warning: Non-convergence occurred 3 times"),
+        "expected non-convergence summary: {summary}"
+    );
+    assert!(
+        summary.contains("  Error: Singular matrix"),
+        "expected error summary: {summary}"
+    );
+    c.power_off();
 }

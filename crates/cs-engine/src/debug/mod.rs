@@ -264,6 +264,16 @@ impl DebugSession {
         self.has_last_pc.store(true, Ordering::Release);
     }
 
+    pub fn last_pc(&self) -> Option<u32> {
+        if self.has_last_pc.load(Ordering::Acquire) {
+            Some(self.last_pc.load(Ordering::Relaxed))
+        } else if self.remote_attached.load(Ordering::Acquire) {
+            Some(self.remote_pc.load(Ordering::Acquire))
+        } else {
+            None
+        }
+    }
+
     pub fn load_symbols(&self, syms: DebugSymbols) {
         let non_empty = !syms.is_empty();
         *self.symbols.lock().unwrap() = syms;
@@ -524,6 +534,15 @@ impl DebugSession {
             .iter()
             .copied()
             .collect()
+    }
+
+    pub fn breakpoint_count(&self) -> usize {
+        let line_bps = self.line_breakpoints.lock().unwrap().len();
+        if line_bps > 0 {
+            line_bps
+        } else {
+            self.addr_breakpoints.lock().unwrap().len()
+        }
     }
 
     pub fn active_location(&self) -> Option<SourceLocation> {

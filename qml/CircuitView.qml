@@ -225,6 +225,19 @@ Item {
     AppContextMenu {
         id: wireMenu
         readonly property string wireId: CircuitCanvas.selectedWireId
+        readonly property bool hasAnyScopes: !!(CircuitCanvas.wireScopes && CircuitCanvas.wireScopes.length > 0)
+        readonly property var attachedScopes: {
+            const scopes = CircuitCanvas.wireScopes
+            const wid = wireMenu.wireId
+            var out = []
+            if (!scopes || !wid)
+                return out
+            for (var i = 0; i < scopes.length; i++) {
+                if (wireMenu.wireInScope(scopes[i]))
+                    out.push(scopes[i])
+            }
+            return out
+        }
 
         function wireInScope(scopeObj: var): bool {
             if (!scopeObj || !scopeObj.wireIds || !wireMenu.wireId)
@@ -250,7 +263,9 @@ Item {
         }
 
         onAboutToShow: {
-            syncSubMenuRow(wireScopeMenu, wireMenu.wireId.length > 0)
+            syncSubMenuRow(wireScopeMenu, wireMenu.wireId.length > 0 && wireMenu.hasAnyScopes)
+            syncSubMenuRow(removeWireScopeMenu, wireMenu.wireId.length > 0 && wireMenu.attachedScopes.length > 1)
+            updateGeometry()
         }
 
         ContextMenuItem {
@@ -258,6 +273,16 @@ Item {
             iconLigature: CircuitCanvas.selectedWireHasMeter ? "visibility_off" : "insights"
             visible: wireMenu.wireId.length > 0
             onTriggered: CircuitCanvas.toggleSelectedWireMeter()
+        }
+
+        ContextMenuItem {
+            text: I18n.tr("Add to Scope")
+            iconLigature: "monitoring"
+            visible: wireMenu.wireId.length > 0 && !wireMenu.hasAnyScopes
+            onTriggered: {
+                if (CircuitCanvas.addSelectedWireToNewScope().length > 0)
+                    CircuitPanel.showScopes()
+            }
         }
 
         AppContextMenu {
@@ -269,24 +294,13 @@ Item {
                 text: I18n.tr("New Scope")
                 iconLigature: "add"
                 onTriggered: {
+                    wireMenu.closeTree()
                     if (CircuitCanvas.addSelectedWireToNewScope().length > 0)
                         CircuitPanel.showScopes()
                 }
             }
 
-            Instantiator {
-                id: wireScopeSepInstantiator
-                model: (CircuitCanvas.wireScopes && CircuitCanvas.wireScopes.length > 0) ? 1 : 0
-                delegate: ContextMenuSeparator {}
-                onObjectAdded: (_, object) => {
-                    const sep = object as ContextMenuSeparator
-                    if (sep) wireScopeMenu.insertItem(1, sep)
-                }
-                onObjectRemoved: (_, object) => {
-                    const sep = object as ContextMenuSeparator
-                    if (sep) wireScopeMenu.removeItem(sep)
-                }
-            }
+            ContextMenuSeparator {}
 
             Instantiator {
                 id: existingScopesInstantiator
@@ -298,19 +312,73 @@ Item {
                     text: wireScopeItem.modelData.name + " (" + wireScopeItem.modelData.count + "/4)"
                     checkable: true
                     checked: wireScopeItem.inScope
-                    enabled: wireScopeItem.inScope || !wireScopeItem.modelData.full
+                    enabled: !wireScopeItem.inScope && !wireScopeItem.modelData.full
                     onTriggered: {
-                        CircuitCanvas.toggleSelectedWireInScope(wireScopeItem.modelData.id)
-                        CircuitPanel.showScopes()
+                        const scopeId = wireScopeItem.modelData.id
+                        wireMenu.closeTree()
+                        if (CircuitCanvas.addSelectedWireToScope(scopeId))
+                            CircuitPanel.showScopes()
                     }
                 }
                 onObjectAdded: (index, object) => {
                     const item = object as ContextMenuItem
-                    if (item) wireScopeMenu.insertItem(1 + wireScopeSepInstantiator.count + index, item)
+                    if (item) wireScopeMenu.insertItem(2 + index, item)
                 }
                 onObjectRemoved: (_, object) => {
                     const item = object as ContextMenuItem
                     if (item) wireScopeMenu.removeItem(item)
+                }
+            }
+        }
+
+        ContextMenuItem {
+            text: wireMenu.attachedScopes.length === 1
+                ? I18n.tr("Remove from %1").arg(wireMenu.attachedScopes[0].name)
+                : ""
+            iconLigature: "close"
+            visible: wireMenu.wireId.length > 0 && wireMenu.attachedScopes.length === 1
+            onTriggered: {
+                if (wireMenu.attachedScopes.length === 1)
+                    CircuitCanvas.removeSelectedWireFromScope(wireMenu.attachedScopes[0].id)
+            }
+        }
+
+        AppContextMenu {
+            id: removeWireScopeMenu
+            title: I18n.tr("Remove from Scope")
+            iconLigature: "close"
+
+            ContextMenuItem {
+                text: I18n.tr("All Scopes")
+                iconLigature: "close"
+                onTriggered: {
+                    wireMenu.closeTree()
+                    CircuitCanvas.removeSelectedWireFromScopes()
+                }
+            }
+
+            ContextMenuSeparator {}
+
+            Instantiator {
+                id: removeScopesInstantiator
+                model: wireMenu.attachedScopes
+                delegate: ContextMenuItem {
+                    id: removeScopeItem
+                    required property var modelData
+                    text: String(removeScopeItem.modelData.name || "")
+                    onTriggered: {
+                        const scopeId = removeScopeItem.modelData.id
+                        wireMenu.closeTree()
+                        CircuitCanvas.removeSelectedWireFromScope(scopeId)
+                    }
+                }
+                onObjectAdded: (index, object) => {
+                    const item = object as ContextMenuItem
+                    if (item) removeWireScopeMenu.insertItem(2 + index, item)
+                }
+                onObjectRemoved: (_, object) => {
+                    const item = object as ContextMenuItem
+                    if (item) removeWireScopeMenu.removeItem(item)
                 }
             }
         }

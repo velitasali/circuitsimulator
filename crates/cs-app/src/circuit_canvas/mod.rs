@@ -3261,11 +3261,30 @@ impl CircuitCanvas {
     }
 
     #[qslot]
-    fn toggle_selected_wire_in_scope(&mut self, scope_id: String) {
+    fn add_selected_wire_to_scope(&mut self, scope_id: String) -> bool {
+        let Some(wid) = self.inner.selected_wire_id().map(str::to_string) else {
+            return false;
+        };
+        let (added, c) = self.inner.add_wire_to_scope(&wid, &scope_id);
+        self.apply(c);
+        added
+    }
+
+    #[qslot]
+    fn remove_selected_wire_from_scope(&mut self, scope_id: String) {
         let Some(wid) = self.inner.selected_wire_id().map(str::to_string) else {
             return;
         };
-        let c = self.inner.toggle_wire_in_scope(&wid, &scope_id);
+        let c = self.inner.remove_wire_from_scope(&wid, &scope_id);
+        self.apply(c);
+    }
+
+    #[qslot]
+    fn remove_selected_wire_from_scopes(&mut self) {
+        let Some(wid) = self.inner.selected_wire_id().map(str::to_string) else {
+            return;
+        };
+        let c = self.inner.remove_wire_from_scopes(&wid);
         self.apply(c);
     }
 

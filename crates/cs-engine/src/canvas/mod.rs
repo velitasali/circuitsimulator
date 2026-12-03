@@ -908,18 +908,69 @@ impl Canvas {
         (Some(id), c)
     }
 
-    /// Toggle `wire_id` in an existing virtual scope `scope_id`. Adds the wire
-    /// if absent and under channel capacity (4), or removes it if already present
-    /// (dropping the scope if it becomes empty).
-    pub fn toggle_wire_in_scope(&mut self, wire_id: &str, scope_id: &str) -> Change {
+    fn mark_hovered_scope_wires_dirty(&mut self, scope_id: &str) -> bool {
+        if self.hovered_wire_scope_id.as_deref() != Some(scope_id) {
+            return false;
+        }
+        let Some(ws) = self.scene.wire_scopes.iter().find(|ws| ws.id == scope_id) else {
+            return false;
+        };
+        let affected: Vec<String> = ws.wire_ids.clone();
+        for wid in &affected {
+            if let Some(w) = self.scene.wires().iter().find(|w| w.id == *wid) {
+                self.dirty
+                    .mark_rect(w.bounds().adjust(-8.0, -8.0, 8.0, 8.0));
+            }
+            self.dirty.mark_wire(wid);
+        }
+        !affected.is_empty()
+    }
+
+    /// Add `wire_id` to an existing virtual scope `scope_id` if not already
+    /// present and under channel capacity (4). Returns `true` when added.
+    pub fn add_wire_to_scope(&mut self, wire_id: &str, scope_id: &str) -> (bool, Change) {
         let valid = self
             .scene
             .wires()
             .iter()
             .any(|w| w.id == wire_id && w.closed() && !w.is_bus);
         if !valid {
-            return Change::default();
+            return (false, Change::default());
         }
+        let Some(pos) = self
+            .scene
+            .wire_scopes
+            .iter()
+            .position(|ws| ws.id == scope_id)
+        else {
+            return (false, Change::default());
+        };
+        if self.scene.wire_scopes[pos]
+            .wire_ids
+            .iter()
+            .any(|id| id == wire_id)
+            || self.scene.wire_scopes[pos].wire_ids.len() >= SCOPE_CHANNELS
+        {
+            return (false, Change::default());
+        }
+        self.push_undo();
+        self.scene.wire_scopes[pos]
+            .wire_ids
+            .push(wire_id.to_string());
+        let mut c = Change::default();
+        if self.mark_hovered_scope_wires_dirty(scope_id) {
+            c.wires = true;
+        }
+        self.sync_running_wire_scopes();
+        c.merge(self.publish_instrument_views());
+        c.plots = true;
+        c.history = true;
+        (true, c)
+    }
+
+    /// Remove `wire_id` from a single virtual scope `scope_id`, dropping the
+    /// scope if it becomes empty.
+    pub fn remove_wire_from_scope(&mut self, wire_id: &str, scope_id: &str) -> Change {
         let Some(pos) = self
             .scene
             .wire_scopes
@@ -928,30 +979,94 @@ impl Canvas {
         else {
             return Change::default();
         };
-        let existing_idx = self.scene.wire_scopes[pos]
+        let Some(ch_idx) = self.scene.wire_scopes[pos]
             .wire_ids
             .iter()
-            .position(|id| id == wire_id);
-        if existing_idx.is_none() && self.scene.wire_scopes[pos].wire_ids.len() >= SCOPE_CHANNELS {
+            .position(|id| id == wire_id)
+        else {
             return Change::default();
+        };
+        let mut c = Change::default();
+        if self.mark_hovered_scope_wires_dirty(scope_id) {
+            c.wires = true;
         }
         self.push_undo();
-        if let Some(ch_idx) = existing_idx {
-            self.scene.wire_scopes[pos].wire_ids.remove(ch_idx);
-            if self.scene.wire_scopes[pos].wire_ids.is_empty() {
-                let removed = self.scene.wire_scopes.remove(pos);
-                self.wire_scope_traces.remove(&removed.id);
-                if self.hovered_wire_scope_id.as_deref() == Some(removed.id.as_str()) {
-                    self.hovered_wire_scope_id = None;
-                }
+        self.scene.wire_scopes[pos].wire_ids.remove(ch_idx);
+        if self.scene.wire_scopes[pos].wire_ids.is_empty() {
+            let removed = self.scene.wire_scopes.remove(pos);
+            self.wire_scope_traces.remove(&removed.id);
+            if self.hovered_wire_scope_id.as_deref() == Some(removed.id.as_str()) {
+                self.hovered_wire_scope_id = None;
             }
-        } else {
-            self.scene.wire_scopes[pos]
-                .wire_ids
-                .push(wire_id.to_string());
         }
         self.sync_running_wire_scopes();
-        let mut c = self.publish_instrument_views();
+        c.merge(self.publish_instrument_views());
+        c.plots = true;
+        c.history = true;
+        c
+    }
+
+    /// Toggle `wire_id` in an existing virtual scope `scope_id`. Adds the wire
+    /// if absent and under channel capacity (4), or removes it if already present
+    /// (dropping the scope if it becomes empty).
+    pub fn toggle_wire_in_scope(&mut self, wire_id: &str, scope_id: &str) -> Change {
+        let in_scope = self
+            .scene
+            .wire_scopes
+            .iter()
+            .find(|ws| ws.id == scope_id)
+            .is_some_and(|ws| ws.wire_ids.iter().any(|id| id == wire_id));
+        if in_scope {
+            self.remove_wire_from_scope(wire_id, scope_id)
+        } else {
+            self.add_wire_to_scope(wire_id, scope_id).1
+        }
+    }
+
+    /// Remove `wire_id` from every virtual scope it is attached to, dropping
+    /// any scope that becomes empty.
+    pub fn remove_wire_from_scopes(&mut self, wire_id: &str) -> Change {
+        let mut c = Change::default();
+        if !self
+            .scene
+            .wire_scopes
+            .iter()
+            .any(|ws| ws.wire_ids.iter().any(|id| id == wire_id))
+        {
+            return c;
+        }
+        if let Some(hid) = self.hovered_wire_scope_id.clone()
+            && self
+                .scene
+                .wire_scopes
+                .iter()
+                .find(|ws| ws.id == hid)
+                .is_some_and(|ws| ws.wire_ids.iter().any(|id| id == wire_id))
+            && self.mark_hovered_scope_wires_dirty(&hid)
+        {
+            c.wires = true;
+        }
+        self.push_undo();
+        let mut removed_ids = Vec::new();
+        for ws in &mut self.scene.wire_scopes {
+            ws.wire_ids.retain(|id| id != wire_id);
+        }
+        self.scene.wire_scopes.retain(|ws| {
+            if ws.wire_ids.is_empty() {
+                removed_ids.push(ws.id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        for id in &removed_ids {
+            self.wire_scope_traces.remove(id);
+            if self.hovered_wire_scope_id.as_deref() == Some(id.as_str()) {
+                self.hovered_wire_scope_id = None;
+            }
+        }
+        self.sync_running_wire_scopes();
+        c.merge(self.publish_instrument_views());
         c.plots = true;
         c.history = true;
         c

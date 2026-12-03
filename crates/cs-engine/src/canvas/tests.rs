@@ -4585,3 +4585,58 @@ fn wire_scopes_sample_live_and_prune_on_delete() {
     c.toggle_wire_in_scope("Wire-2", &scope_id);
     assert!(c.wire_scopes().is_empty());
 }
+
+#[test]
+fn remove_wire_from_scopes_removes_across_all_scopes_and_undoes() {
+    let sim1 = r#"<circuit version="1.0.0">
+<item itemtype="FixedVolt" CircId="Fixed Voltage-1" Pos="0,0" Voltage="5 V" />
+<item itemtype="Resistor" CircId="Resistor-1" Pos="80,0" Resistance="1000 Ω" />
+<item itemtype="Ground" CircId="Ground-1" Pos="160,0" />
+<item itemtype="Connector" CircId="Wire-1" startpinid="Fixed Voltage-1-outnod" endpinid="Resistor-1-lPin" pointList="0,0,80,0" />
+<item itemtype="Connector" CircId="Wire-2" startpinid="Resistor-1-rPin" endpinid="Ground-1-Gnd" pointList="80,0,160,0" />
+</circuit>"#;
+    let mut c = Canvas::empty();
+    c.load_circ1(sim1, None).expect("valid sim1");
+
+    // Removing a wire that isn't in any scope is a no-op and does not record undo.
+    let noop = c.remove_wire_from_scopes("Wire-1");
+    assert!(!noop.plots && !noop.history);
+
+    // Put Wire-1 in Scope 1 (shared with Wire-2) and Scope 2 (alone).
+    let (s1, _) = c.add_wire_to_new_scope("Wire-1");
+    let s1 = s1.expect("scope 1");
+    let (added, ch_add) = c.add_wire_to_scope("Wire-2", &s1);
+    assert!(added && ch_add.plots && ch_add.history);
+    // Adding an already-present wire is a no-op (never removes).
+    let (dup, ch_dup) = c.add_wire_to_scope("Wire-1", &s1);
+    assert!(!dup && !ch_dup.plots && !ch_dup.history);
+    let (s2, _) = c.add_wire_to_new_scope("Wire-1");
+    let s2 = s2.expect("scope 2");
+
+    // Removing from a single scope keeps other scopes intact, and undo restores it.
+    let ch_one = c.remove_wire_from_scope("Wire-1", &s1);
+    assert!(ch_one.plots && ch_one.history);
+    assert_eq!(c.wire_scopes().len(), 2);
+    assert_eq!(c.wire_scopes()[0].wire_ids, vec!["Wire-2"]);
+    assert_eq!(c.wire_scopes()[1].wire_ids, vec!["Wire-1"]);
+    c.undo();
+    assert_eq!(c.wire_scopes()[0].wire_ids, vec!["Wire-1", "Wire-2"]);
+
+    c.set_hovered_wire_scope(Some(&s2));
+    assert!(c.hovered_wire_scope_color("Wire-1").is_some());
+
+    // Remove Wire-1 from all scopes: Scope 1 keeps Wire-2, Scope 2 is dropped,
+    // and the dropped scope's hover highlight is cleared.
+    let ch = c.remove_wire_from_scopes("Wire-1");
+    assert!(ch.plots && ch.history && ch.wires);
+    assert_eq!(c.wire_scopes().len(), 1);
+    assert_eq!(c.wire_scopes()[0].id, s1);
+    assert_eq!(c.wire_scopes()[0].wire_ids, vec!["Wire-2"]);
+    assert!(c.hovered_wire_scope_color("Wire-1").is_none());
+
+    // A single undo restores Wire-1 in both Scope 1 and Scope 2.
+    c.undo();
+    assert_eq!(c.wire_scopes().len(), 2);
+    assert_eq!(c.wire_scopes()[0].wire_ids, vec!["Wire-1", "Wire-2"]);
+    assert_eq!(c.wire_scopes()[1].wire_ids, vec!["Wire-1"]);
+}

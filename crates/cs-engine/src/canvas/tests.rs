@@ -1178,14 +1178,40 @@ fn draft_wire_snaps_live_to_pin_without_overflow() {
     c.mouse_press(BUTTON_LEFT, a.x, a.y, 0);
     c.mouse_release(BUTTON_LEFT, a.x, a.y, 0);
 
-    // Move past R2's lPin (64, 0) onto (68, 2) — still within PIN_HIT_RADIUS (6.0).
-    let overshoot = item_of(&c, Point::new(68.0, 2.0));
+    // Move past R2's lPin (64, 0) onto (66, 1) — still within PIN_HIT_RADIUS (3.5).
+    let overshoot = item_of(&c, Point::new(66.0, 1.0));
     c.mouse_move(overshoot.x, overshoot.y, 0, 0);
     let pts = &c.scene.wires()[0].points;
     assert_eq!(
         pts,
         &vec![Point::new(16.0, 0.0), Point::new(64.0, 0.0)],
         "draft wire must snap to pin tip (64, 0) without overflowing onto stem"
+    );
+}
+
+#[test]
+fn short_8px_wire_between_pins_is_clickable_and_right_clickable() {
+    let mut c = Canvas::empty();
+    c.set_view_size(800.0, 600.0);
+    // Resistor-1 rPin at (16, 0), Resistor-2 lPin at (24, 0) => 8 px wire between them.
+    c.scene.add_default_resistor(0.0, 0.0);
+    c.scene.add_default_resistor(40.0, 0.0);
+    let r1_r = c.scene.pin_scene("Resistor-1-rPin").unwrap();
+    let r2_l = c.scene.pin_scene("Resistor-2-lPin").unwrap();
+    assert_eq!(r1_r, Point::new(16.0, 0.0));
+    assert_eq!(r2_l, Point::new(24.0, 0.0));
+    c.scene
+        .connect_pins("Resistor-1-rPin", r1_r, "Resistor-2-lPin", r2_l);
+
+    let mid = item_of(&c, Point::new(20.0, 0.0));
+    c.mouse_press(BUTTON_RIGHT, mid.x, mid.y, 0);
+    assert!(
+        c.hit_pin_id().is_none(),
+        "right-clicking midpoint of an 8 px wire must not hit a pin"
+    );
+    assert!(
+        c.scene.wires()[0].selected,
+        "right-clicking midpoint of an 8 px wire must select the wire"
     );
 }
 

@@ -3,7 +3,7 @@
 use super::geom::Point;
 
 /// Scene-space radius for pin hit-test (ring plus a bit of slop).
-pub const PIN_HIT_RADIUS: f64 = 6.0;
+pub const PIN_HIT_RADIUS: f64 = 3.5;
 
 /// Pin logical direction for chevrons and port orientation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

@@ -1,6 +1,6 @@
 //! Integration tests for circuit component overload warning and crash detection.
 
-use cs_engine::canvas::{Canvas, Point};
+use cs_engine::canvas::Canvas;
 
 #[test]
 fn test_el_capacitor_reverse_polarity_overload() {
@@ -53,7 +53,11 @@ fn test_el_capacitor_reverse_polarity_overload() {
     assert!(log[0].crashed);
 
     // Check hover tooltip
-    let cap_pos = Point::new(100.0, -5.0);
+    let cap_pos = c
+        .scene()
+        .item_by_id("elCapacitor-1")
+        .expect("elCapacitor-1 should exist")
+        .position();
     let tooltip = c.hover_tooltip(cap_pos);
     assert!(tooltip.is_some(), "Hover tooltip should exist");
     assert!(

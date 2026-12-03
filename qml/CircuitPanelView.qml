@@ -582,12 +582,6 @@ Item {
         objectName: "propertiesPanel"
         panelId: "properties"
 
-        // Per-selection high-water height so switching to a shorter tab or
-        // toggling Info on the same component never shifts top controls away
-        // from the pointer. Resets when switching components, resizing, or
-        // closing/reopening the overlay.
-        property string heldHeightUid: "__reset__"
-        property int heldFloatingHeight: 0
         property bool heightPublishQueued: false
 
         readonly property int naturalBodyHeight: CircuitCanvas.selectedSingleItemUid.length > 0
@@ -606,39 +600,25 @@ Item {
             var h = propsOverlay.naturalOverlayHeight
             if ( h <= 0 )
                 return
-            if ( uid !== propsOverlay.heldHeightUid ) {
-                propsOverlay.heldHeightUid = uid
-                propsOverlay.heldFloatingHeight = h
-            } else if ( h > propsOverlay.heldFloatingHeight ) {
-                propsOverlay.heldFloatingHeight = h
-            }
-            CircuitPanel.setFloatingContentHeight( "properties", propsOverlay.heldFloatingHeight )
+            CircuitPanel.setFloatingContentHeight( "properties", h )
         }
 
-        function queueHeightPublish( resetHold: bool ): void {
-            if ( resetHold ) {
-                propsOverlay.heldHeightUid = "__reset__"
-                propsOverlay.heldFloatingHeight = 0
-            }
+        function queueHeightPublish(): void {
             if ( !propsOverlay.heightPublishQueued ) {
                 propsOverlay.heightPublishQueued = true
                 Qt.callLater( propsOverlay.publishFloatingHeight )
             }
         }
 
-        Component.onCompleted: propsOverlay.queueHeightPublish( true )
-        onNaturalOverlayHeightChanged: propsOverlay.queueHeightPublish( false )
+        Component.onCompleted: propsOverlay.queueHeightPublish()
+        onNaturalOverlayHeightChanged: propsOverlay.queueHeightPublish()
         onShownChanged: {
-            if ( propsOverlay.shown ) {
-                propsOverlay.queueHeightPublish( true )
-            } else {
-                propsOverlay.heldHeightUid = "__reset__"
-                propsOverlay.heldFloatingHeight = 0
-            }
+            if ( propsOverlay.shown )
+                propsOverlay.queueHeightPublish()
         }
         onWidthChanged: {
             if ( propsOverlay.shown && propsOverlay.width > 0 )
-                propsOverlay.queueHeightPublish( true )
+                propsOverlay.queueHeightPublish()
         }
 
         FocusScope {
@@ -747,7 +727,7 @@ Item {
                             height: Math.max( propsFlick.height, propInspector.implicitHeight )
                             compact: true
                             itemUid: CircuitCanvas.selectedSingleItemUid
-                            onItemUidChanged: propsOverlay.queueHeightPublish( true )
+                            onItemUidChanged: propsOverlay.queueHeightPublish()
                         }
                     }
 

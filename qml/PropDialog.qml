@@ -154,8 +154,12 @@ Rectangle {
 
     ColumnLayout {
         id: mainCol
-        anchors.fill: parent
-        anchors.margins: root.outerMargin
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: root.outerMargin
+        anchors.rightMargin: root.outerMargin
+        anchors.topMargin: root.outerMargin
         spacing: root.compact ? 8 : 10
 
         RowLayout {
@@ -390,11 +394,6 @@ Rectangle {
                     delegate: PropRow {}
                 }
             }
-        }
-
-        Item {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
         }
     }
 

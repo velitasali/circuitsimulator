@@ -20,6 +20,7 @@ struct Payload {
     volt_pos: [f64; 4],
     tracks: i32,
     hidden: [bool; 4],
+    transparent: bool,
 }
 
 fn snapshot(canvas: &Canvas) -> Payload {
@@ -29,6 +30,7 @@ fn snapshot(canvas: &Canvas) -> Payload {
         volt_pos: canvas.scope_volt_pos(),
         tracks: canvas.scope_tracks(),
         hidden: canvas.scope_hidden(),
+        transparent: false,
     }
 }
 
@@ -191,26 +193,54 @@ impl OverlayHost {
 static OVERLAY_HOST: LazyLock<OverlayHost> = LazyLock::new(OverlayHost::new);
 
 fn paint_overlay(job: &Frame<Payload>) -> Option<ImageBuf> {
-    let (r, g, b, a) = ColorTheme::get_rgba(ColorId::ScopePaper, true);
     let payload = &job.payload;
-    canvas::render_draw(job.pw, job.ph, Color { r, g, b, a }, |draw| {
-        components::paint_scope_screen_with_div_px(
-            draw,
-            job.pw as f64,
-            job.ph as f64,
-            Some(&payload.traces),
-            &payload.volt_div,
-            &payload.volt_pos,
-            payload.tracks,
-            &payload.hidden,
-            job.dpr,
-            instruments::OVERLAY_SCOPE_DIV_PX,
-        );
+    let clear = if payload.transparent {
+        Color::rgba(0, 0, 0, 0)
+    } else {
+        let (r, g, b, a) = ColorTheme::get_rgba(ColorId::ScopePaper, true);
+        Color { r, g, b, a }
+    };
+    canvas::render_draw(job.pw, job.ph, clear, |draw| {
+        if payload.transparent {
+            components::paint_pinned_scope_screen_with_div_px(
+                draw,
+                job.pw as f64,
+                job.ph as f64,
+                Some(&payload.traces),
+                &payload.volt_div,
+                &payload.volt_pos,
+                payload.tracks,
+                &payload.hidden,
+                job.dpr,
+                instruments::OVERLAY_SCOPE_DIV_PX,
+            );
+        } else {
+            components::paint_scope_screen_with_div_px(
+                draw,
+                job.pw as f64,
+                job.ph as f64,
+                Some(&payload.traces),
+                &payload.volt_div,
+                &payload.volt_pos,
+                payload.tracks,
+                &payload.hidden,
+                job.dpr,
+                instruments::OVERLAY_SCOPE_DIV_PX,
+            );
+        }
     })
 }
 
 /// Render one virtual wire-scope tile into its dynamic `OverlayScopeScreen` slot.
-pub fn render_overlay(canvas: &Canvas, slot_id: i32, scope_id: &str, w: f64, h: f64, dpr: f64) {
+pub fn render_overlay(
+    canvas: &Canvas,
+    slot_id: i32,
+    scope_id: &str,
+    w: f64,
+    h: f64,
+    dpr: f64,
+    transparent: bool,
+) {
     if slot_id < DYNAMIC_SLOT_BASE || w < 2.0 || h < 2.0 {
         return;
     }
@@ -226,6 +256,7 @@ pub fn render_overlay(canvas: &Canvas, slot_id: i32, scope_id: &str, w: f64, h: 
         volt_pos,
         tracks: 1,
         hidden: [false; 4],
+        transparent,
     };
     OVERLAY_HOST.enqueue(slot_id, w, h, dpr, payload);
 }

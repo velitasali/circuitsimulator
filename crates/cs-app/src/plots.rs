@@ -60,6 +60,21 @@ impl Oscilloscope {
     qproperty!("cursorText", Read = cursor_text, Notify = dark_changed);
     qproperty!("cursorFill", Read = cursor_fill, Notify = dark_changed);
     qproperty!("paperColor", Read = paper_color, Notify = dark_changed);
+    qproperty!(
+        "pinnedPaperColor",
+        Read = pinned_paper_color,
+        Notify = dark_changed
+    );
+    qproperty!(
+        "pinnedBorderColor",
+        Read = pinned_border_color,
+        Notify = dark_changed
+    );
+    qproperty!(
+        "pinnedHeaderBg",
+        Read = pinned_header_bg,
+        Notify = dark_changed
+    );
     qproperty!("timeDiv", Read = time_div, Notify = time_div_changed);
     qproperty!(
         "filter",
@@ -194,6 +209,18 @@ impl Oscilloscope {
     fn paper_color(&self) -> String {
         // The window raster always clears with the dark-palette paper.
         ColorTheme::get_hex(ColorId::ScopePaper, true)
+    }
+
+    fn pinned_paper_color(&self) -> String {
+        ColorTheme::get_hex(ColorId::ScopePinnedPaper, self.dark)
+    }
+
+    fn pinned_border_color(&self) -> String {
+        ColorTheme::get_hex(ColorId::ScopePinnedBorder, self.dark)
+    }
+
+    fn pinned_header_bg(&self) -> String {
+        ColorTheme::get_hex(ColorId::ScopePinnedHeaderBg, self.dark)
     }
 
     fn hidden(&self) -> Value {

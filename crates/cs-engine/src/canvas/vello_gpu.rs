@@ -653,4 +653,27 @@ mod tests {
         assert_eq!(offscreen.width(), 128);
         assert_eq!(offscreen.height(), 64);
     }
+
+    #[test]
+    fn transparent_render_draw_preserves_alpha_channel() {
+        if VelloGpu::get().is_err() {
+            return;
+        }
+        let img = render_draw(32, 32, Color::rgba(0, 0, 0, 0), |draw| {
+            draw.line(0.0, 16.0, 32.0, 16.0, Color::rgba(255, 255, 255, 40), 4.0);
+        })
+        .expect("transparent render_draw should succeed");
+        let bg = img.pixel(0, 0).expect("bg pixel");
+        let line = img.pixel(16, 16).expect("line pixel");
+        assert_eq!(bg, [0, 0, 0, 0]);
+        assert!(
+            line[3] > 20 && line[3] < 60,
+            "expected translucent alpha, got {line:?}"
+        );
+        // Straight (unpremultiplied) white line stores ~255 in RGB alongside partial alpha.
+        assert!(
+            line[0] > 200 && line[1] > 200 && line[2] > 200,
+            "expected straight RGBA8 channels, got {line:?}"
+        );
+    }
 }

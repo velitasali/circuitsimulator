@@ -167,8 +167,9 @@ pub use diac::Diac;
 pub use dial::Dial;
 pub use diode::Diode;
 pub use drawable::{
-    Drawable, LA_TRACE_INSET, TraceHit, la_signal_at, paint_la_screen, paint_scope_screen,
-    paint_scope_screen_with_div_px, scope_signal_at,
+    Drawable, LA_TRACE_INSET, TraceHit, la_signal_at, paint_la_screen,
+    paint_pinned_scope_screen_with_div_px, paint_scope_screen, paint_scope_screen_with_div_px,
+    scope_signal_at,
 };
 pub use ds18b20::DS18B20;
 pub use ds1307::DS1307;

@@ -156,6 +156,18 @@ pub enum ColorId {
     ScopeCursorText,
     /// Cursor readout fill, alpha ≈ 0.85.
     ScopeCursorFill,
+    /// Translucent plot backdrop for pinned (glanceable) oscilloscope overlays.
+    ScopePinnedPaper,
+    /// Subtle frame border around pinned oscilloscope preview cards.
+    ScopePinnedBorder,
+    /// Translucent header strip behind minimal pinned oscilloscope labels.
+    ScopePinnedHeaderBg,
+    /// Translucent graticule lines for pinned oscilloscope previews.
+    ScopePinnedGrid,
+    /// Translucent center axes and ticks for pinned oscilloscope previews.
+    ScopePinnedAccent,
+    /// Translucent center trigger line for pinned oscilloscope previews.
+    ScopePinnedCursor,
     LaChannel1,
     LaChannel2,
     LaChannel3,
@@ -315,6 +327,12 @@ impl ColorTheme {
                 ColorId::ScopeCursorBorder => (64, 72, 80, 255),
                 ColorId::ScopeCursorText => (255, 255, 255, 255),
                 ColorId::ScopeCursorFill => (10, 14, 18, 217),
+                ColorId::ScopePinnedPaper => (12, 16, 22, 145),
+                ColorId::ScopePinnedBorder => (64, 72, 80, 145),
+                ColorId::ScopePinnedHeaderBg => (12, 16, 22, 175),
+                ColorId::ScopePinnedGrid => (255, 255, 255, 32),
+                ColorId::ScopePinnedAccent => (255, 255, 255, 64),
+                ColorId::ScopePinnedCursor => (255, 255, 255, 80),
                 ColorId::LaChannel1 => (231, 76, 60, 255),
                 ColorId::LaChannel2 => (230, 126, 34, 255),
                 ColorId::LaChannel3 => (241, 196, 15, 255),
@@ -434,6 +452,12 @@ impl ColorTheme {
                 ColorId::ScopeCursorBorder => (64, 72, 80, 255),
                 ColorId::ScopeCursorText => (255, 255, 255, 255),
                 ColorId::ScopeCursorFill => (10, 14, 18, 217),
+                ColorId::ScopePinnedPaper => (10, 14, 18, 120),
+                ColorId::ScopePinnedBorder => (140, 152, 166, 95),
+                ColorId::ScopePinnedHeaderBg => (10, 14, 18, 150),
+                ColorId::ScopePinnedGrid => (255, 255, 255, 28),
+                ColorId::ScopePinnedAccent => (255, 255, 255, 58),
+                ColorId::ScopePinnedCursor => (255, 255, 255, 76),
                 ColorId::LaChannel1 => (231, 76, 60, 255),
                 ColorId::LaChannel2 => (230, 126, 34, 255),
                 ColorId::LaChannel3 => (241, 196, 15, 255),

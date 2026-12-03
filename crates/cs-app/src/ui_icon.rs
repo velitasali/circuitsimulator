@@ -112,6 +112,7 @@ define_ui_icons! {
     PlayArrow => "play_arrow",
     PlayCircle => "play_circle",
     PowerSettingsNew => "power_settings_new",
+    PushPin => "push_pin",
     Redo => "redo",
     Refresh => "refresh",
     RestartAlt => "restart_alt",

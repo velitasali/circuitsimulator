@@ -827,22 +827,68 @@ pub fn paint_scope_screen_with_div_px(
     px: f64,
     div_px: f64,
 ) {
+    paint_scope_screen_inner(
+        d, width, height, traces, volt_divs, volt_pos, tracks, hidden, px, div_px, false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn paint_pinned_scope_screen_with_div_px(
+    d: &mut dyn Draw,
+    width: f64,
+    height: f64,
+    traces: Option<&PlotBuffer>,
+    volt_divs: &[f64; 4],
+    volt_pos: &[f64; 4],
+    tracks: i32,
+    hidden: &[bool; 4],
+    px: f64,
+    div_px: f64,
+) {
+    paint_scope_screen_inner(
+        d, width, height, traces, volt_divs, volt_pos, tracks, hidden, px, div_px, true,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_scope_screen_inner(
+    d: &mut dyn Draw,
+    width: f64,
+    height: f64,
+    traces: Option<&PlotBuffer>,
+    volt_divs: &[f64; 4],
+    volt_pos: &[f64; 4],
+    tracks: i32,
+    hidden: &[bool; 4],
+    px: f64,
+    div_px: f64,
+    pinned: bool,
+) {
     let px = px.max(0.1);
     let rect = (0.0, 0.0, width, height);
-    let grid = scope_color(ColorId::ScopeWindowGrid);
-    let accent = scope_color(ColorId::ScopeWindowAccent);
+    let (grid, accent, cursor) = if pinned {
+        (
+            scope_color(ColorId::ScopePinnedGrid),
+            scope_color(ColorId::ScopePinnedAccent),
+            scope_color(ColorId::ScopePinnedCursor),
+        )
+    } else {
+        (
+            scope_color(ColorId::ScopeWindowGrid),
+            scope_color(ColorId::ScopeWindowAccent),
+            scope_color(ColorId::ScopeCursor),
+        )
+    };
     let cell = div_px.max(4.0) * px;
     let v_cell = scope_v_div_px(cell, tracks);
-    paint_scope_window_grid(d, rect, tracks, grid, accent, px, 1.5 * px, cell);
+    let (grid_w, center_w, cursor_w) = if pinned {
+        (0.75 * px, 1.0 * px, 1.0 * px)
+    } else {
+        (px, 1.5 * px, 1.5 * px)
+    };
+    paint_scope_window_grid(d, rect, tracks, grid, accent, grid_w, center_w, cell);
     let mid = width * 0.5;
-    d.line(
-        mid,
-        0.0,
-        mid,
-        height,
-        scope_color(ColorId::ScopeCursor),
-        px * 1.5,
-    );
+    d.line(mid, 0.0, mid, height, cursor, cursor_w);
     paint_scope_waves(
         d, rect, traces, volt_divs, volt_pos, tracks, hidden, px, v_cell, true,
     );

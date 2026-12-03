@@ -211,6 +211,10 @@ fn snapshot_json(s: &OverlaySnapshot) -> Value {
                 "floating": l.floating,
                 "pinned": l.pinned,
                 "activePinned": l.active_pinned,
+                "canPeekPin": l.can_peek_pin,
+                "peekPinned": l.peek_pinned,
+                "peekVisible": l.peek_visible,
+                "peekRect": rect_json(l.peek_rect),
                 "corner": l.corner,
                 "isLeft": l.is_left,
                 "x": l.rect.x,
@@ -1066,6 +1070,28 @@ impl CircuitPanel {
             return;
         };
         if self.overlays.set_panel_pinned(panel, pinned) {
+            self.persist_layout();
+            self.overlay_layout_changed();
+        }
+    }
+
+    #[qslot]
+    fn set_panel_peek_pinned(&mut self, panel_id: String, peek_pinned: bool) {
+        let Some(panel) = PanelId::parse(&panel_id) else {
+            return;
+        };
+        if self.overlays.set_panel_peek_pinned(panel, peek_pinned) {
+            self.persist_layout();
+            self.overlay_layout_changed();
+        }
+    }
+
+    #[qslot]
+    fn toggle_panel_peek_pinned(&mut self, panel_id: String) {
+        let Some(panel) = PanelId::parse(&panel_id) else {
+            return;
+        };
+        if self.overlays.toggle_panel_peek_pinned(panel) {
             self.persist_layout();
             self.overlay_layout_changed();
         }

@@ -89,7 +89,7 @@ QSGNode *upload_image_frame(int slot, QSGNode *oldNode, QQuickWindow *window, qr
             return node;
         }
 
-        QImage img(static_cast<int>(w), static_cast<int>(h), QImage::Format_RGBA8888_Premultiplied);
+        QImage img(static_cast<int>(w), static_cast<int>(h), QImage::Format_RGBA8888);
         const int bpl = img.bytesPerLine();
         if (img.isNull() || img.bits() == nullptr || bpl < static_cast<int>(stride)) {
             break;
@@ -104,6 +104,7 @@ QSGNode *upload_image_frame(int slot, QSGNode *oldNode, QQuickWindow *window, qr
         }
         const double upload_dpr = dpr > 0.1 ? dpr : window->devicePixelRatio();
         img.setDevicePixelRatio(upload_dpr > 0.1 ? upload_dpr : 1.0);
+        img.convertTo(QImage::Format_RGBA8888_Premultiplied);
         QSGTexture *texture = window->createTextureFromImage(img, QQuickWindow::TextureHasAlphaChannel);
         if (!texture) {
             break;

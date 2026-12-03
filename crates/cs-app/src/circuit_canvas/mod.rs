@@ -3173,7 +3173,20 @@ impl CircuitCanvas {
     #[qslot]
     fn paint_overlay_scope(&mut self, slot_id: i32, scope_id: String, w: f64, h: f64, dpr: f64) {
         self.inner.set_wire_scope_view_w(w);
-        scope_screen::render_overlay(&self.inner, slot_id, &scope_id, w, h, dpr);
+        scope_screen::render_overlay(&self.inner, slot_id, &scope_id, w, h, dpr, false);
+    }
+
+    #[qslot]
+    fn paint_pinned_overlay_scope(
+        &mut self,
+        slot_id: i32,
+        scope_id: String,
+        w: f64,
+        h: f64,
+        dpr: f64,
+    ) {
+        self.inner.set_wire_scope_view_w(w);
+        scope_screen::render_overlay(&self.inner, slot_id, &scope_id, w, h, dpr, true);
     }
 
     #[qslot]

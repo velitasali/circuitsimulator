@@ -24,6 +24,8 @@ Item {
     readonly property var emptyRectObj: ({ x: 0, y: 0, w: 0, h: 0 })
     readonly property var emptyPanelObj: ({
         visible: false, floating: false, pinned: false, activePinned: false,
+        canPeekPin: false, peekPinned: false, peekVisible: false,
+        peekRect: { x: 0, y: 0, w: 0, h: 0 },
         corner: "tl", isLeft: true, x: 0, y: 0, w: 0, h: 0, z: 1,
         button: { x: 0, y: 0, w: 0, h: 0 },
         resize: { x: 0, y: 0, w: 0, h: 0 }
@@ -328,6 +330,182 @@ Item {
         anchors.fill: parent
         focus: true
         source: "CircuitView.qml"
+    }
+
+    // ---- Reusable segmented +/- stepper for oscilloscope controls --------
+    component ScopeStepper: Rectangle {
+        id: stepper
+        property string valueText: ""
+        property bool canDecrement: true
+        property bool canIncrement: true
+        property string decrementToolTip: ""
+        property string incrementToolTip: ""
+        property string readoutToolTip: ""
+        property int readoutWidth: 74
+        signal stepped( int dir )
+        signal resetRequested()
+
+        implicitWidth: 23 + 1 + stepper.readoutWidth + 1 + 23 + 2
+        implicitHeight: 23
+        radius: 6
+        color: appTheme.base
+        border.width: 1
+        border.color: ( decBtn.hovered || incBtn.hovered || readoutMouse.containsMouse )
+                      ? Qt.rgba( appTheme.highlight.r, appTheme.highlight.g, appTheme.highlight.b, 0.7 )
+                      : appTheme.mid
+
+        Behavior on border.color { ColorAnimation { duration: 90 } }
+
+        Row {
+            anchors.fill: parent
+            anchors.margins: 1
+            spacing: 0
+
+            T.ToolButton {
+                id: decBtn
+                width: 23
+                height: parent.height
+                padding: 0
+                focusPolicy: Qt.NoFocus
+                enabled: stepper.canDecrement
+                autoRepeat: true
+                autoRepeatDelay: 350
+                autoRepeatInterval: 75
+                hoverEnabled: true
+                ToolTip.visible: decBtn.hovered && stepper.decrementToolTip.length > 0
+                ToolTip.delay: 500
+                ToolTip.text: stepper.decrementToolTip
+                onClicked: stepper.stepped( -1 )
+
+                background: Rectangle {
+                    topLeftRadius: 5
+                    bottomLeftRadius: 5
+                    topRightRadius: 0
+                    bottomRightRadius: 0
+                    color: !decBtn.enabled
+                             ? appTheme.window
+                         : decBtn.down
+                             ? Qt.rgba( appTheme.windowText.r, appTheme.windowText.g, appTheme.windowText.b, 0.20 )
+                         : decBtn.hovered
+                             ? Qt.rgba( appTheme.windowText.r, appTheme.windowText.g, appTheme.windowText.b, 0.10 )
+                             : appTheme.button
+                    Behavior on color { ColorAnimation { duration: 80 } }
+                }
+
+                contentItem: Item {
+                    Rectangle {
+                        width: 9
+                        height: 1
+                        x: Math.floor( ( parent.width - width ) / 2 )
+                        y: Math.floor( ( parent.height - height ) / 2 )
+                        color: appTheme.windowText
+                        opacity: decBtn.enabled ? ( decBtn.hovered || decBtn.down ? 1.0 : 0.85 ) : 0.35
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 1
+                height: parent.height
+                color: appTheme.mid
+                opacity: 0.65
+            }
+
+            Item {
+                width: stepper.readoutWidth
+                height: parent.height
+
+                AppText {
+                    anchors.fill: parent
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    text: stepper.valueText
+                    font.pixelSize: App.fontMicro
+                    font.bold: true
+                    color: appTheme.windowText
+                    elide: Text.ElideRight
+                }
+
+                MouseArea {
+                    id: readoutMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton
+                    ToolTip.visible: readoutMouse.containsMouse && stepper.readoutToolTip.length > 0
+                    ToolTip.delay: 600
+                    ToolTip.text: stepper.readoutToolTip
+                    onDoubleClicked: stepper.resetRequested()
+                    onWheel: (wheel) => {
+                        var dy = wheel.angleDelta ? wheel.angleDelta.y : 0
+                        if ( dy > 0 && stepper.canIncrement ) {
+                            stepper.stepped( 1 )
+                            wheel.accepted = true
+                        } else if ( dy < 0 && stepper.canDecrement ) {
+                            stepper.stepped( -1 )
+                            wheel.accepted = true
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 1
+                height: parent.height
+                color: appTheme.mid
+                opacity: 0.65
+            }
+
+            T.ToolButton {
+                id: incBtn
+                width: 23
+                height: parent.height
+                padding: 0
+                focusPolicy: Qt.NoFocus
+                enabled: stepper.canIncrement
+                autoRepeat: true
+                autoRepeatDelay: 350
+                autoRepeatInterval: 75
+                hoverEnabled: true
+                ToolTip.visible: incBtn.hovered && stepper.incrementToolTip.length > 0
+                ToolTip.delay: 500
+                ToolTip.text: stepper.incrementToolTip
+                onClicked: stepper.stepped( 1 )
+
+                background: Rectangle {
+                    topLeftRadius: 0
+                    bottomLeftRadius: 0
+                    topRightRadius: 5
+                    bottomRightRadius: 5
+                    color: !incBtn.enabled
+                             ? appTheme.window
+                         : incBtn.down
+                             ? Qt.rgba( appTheme.windowText.r, appTheme.windowText.g, appTheme.windowText.b, 0.20 )
+                         : incBtn.hovered
+                             ? Qt.rgba( appTheme.windowText.r, appTheme.windowText.g, appTheme.windowText.b, 0.10 )
+                             : appTheme.button
+                    Behavior on color { ColorAnimation { duration: 80 } }
+                }
+
+                contentItem: Item {
+                    Rectangle {
+                        width: 9
+                        height: 1
+                        x: Math.floor( ( parent.width - width ) / 2 )
+                        y: Math.floor( ( parent.height - height ) / 2 )
+                        color: appTheme.windowText
+                        opacity: incBtn.enabled ? ( incBtn.hovered || incBtn.down ? 1.0 : 0.85 ) : 0.35
+                    }
+                    Rectangle {
+                        width: 1
+                        height: 9
+                        x: Math.floor( ( parent.width - width ) / 2 )
+                        y: Math.floor( ( parent.height - height ) / 2 )
+                        color: appTheme.windowText
+                        opacity: incBtn.enabled ? ( incBtn.hovered || incBtn.down ? 1.0 : 0.85 ) : 0.35
+                    }
+                }
+            }
+        }
     }
 
     // ---- Reusable 4-corner overlay shell ---------------------------------
@@ -872,6 +1050,31 @@ Item {
                     Layout.fillWidth: true
                 }
                 AppToolButton {
+                    id: scopesPinBtn
+                    readonly property bool isPeekPinned: scopesOverlay.info.peekPinned === true
+                    Layout.preferredWidth: 22
+                    Layout.preferredHeight: 22
+                    padding: 0
+                    focusPolicy: Qt.NoFocus
+                    checked: scopesPinBtn.isPeekPinned
+                    ToolTip.visible: scopesPinBtn.hovered
+                    ToolTip.text: scopesPinBtn.isPeekPinned
+                                  ? I18n.tr( "Unpin" )
+                                  : I18n.tr( "Pin" )
+                    onClicked: CircuitPanel.togglePanelPeekPinned( "scopes" )
+                    contentItem: Item {
+                        implicitWidth: 16
+                        implicitHeight: 16
+                        AppIcon {
+                            anchors.centerIn: parent
+                            icon: "push_pin"
+                            size: 16
+                            color: scopesPinBtn.isPeekPinned ? appTheme.highlight : appTheme.windowText
+                            opacity: scopesPinBtn.isPeekPinned ? 1.0 : 0.78
+                        }
+                    }
+                }
+                AppToolButton {
                     id: scopesCloseBtn
                     visible: scopesOverlay.isFloatingNow
                     Layout.preferredWidth: 22
@@ -1052,7 +1255,7 @@ Item {
 
                                 function paintNow(): void {
                                     scopeCard.paintQueued = false
-                                    if ( !scopesOverlay.visible || !overlayScopeScreen )
+                                    if ( !scopesOverlay.shown || !overlayScopeScreen )
                                         return
                                     if ( overlayScopeScreen.width < 2 || overlayScopeScreen.height < 2 )
                                         return
@@ -1072,7 +1275,7 @@ Item {
                                 }
 
                                 function schedulePaint(): void {
-                                    if ( !scopesOverlay.visible || scopeCard.paintQueued )
+                                    if ( !scopesOverlay.shown || scopeCard.paintQueued )
                                         return
                                     scopeCard.paintQueued = true
                                     Qt.callLater( scopeCard.paintNow )
@@ -1086,8 +1289,8 @@ Item {
 
                                 Connections {
                                     target: scopesOverlay
-                                    function onVisibleChanged(): void {
-                                        if ( scopesOverlay.visible )
+                                    function onShownChanged(): void {
+                                        if ( scopesOverlay.shown )
                                             scopeCard.schedulePaint()
                                     }
                                 }
@@ -1411,7 +1614,7 @@ Item {
                                         Layout.fillWidth: true
                                         Layout.leftMargin: 3
                                         Layout.rightMargin: 1
-                                        spacing: 4
+                                        spacing: 6
 
                                         AppText {
                                             text: I18n.tr( "Time / Div" )
@@ -1422,45 +1625,13 @@ Item {
 
                                         Item { Layout.fillWidth: true }
 
-                                        AppToolButton {
-                                            Layout.preferredWidth: 20
-                                            Layout.preferredHeight: 20
-                                            padding: 0
-                                            focusPolicy: Qt.NoFocus
-                                            onClicked: scopeCard.stepTimeDiv( -1 )
-                                            contentItem: AppText {
-                                                text: "−"
-                                                font.pixelSize: App.fontSmall
-                                                font.bold: true
-                                                color: appTheme.windowText
-                                                horizontalAlignment: Text.AlignHCenter
-                                                verticalAlignment: Text.AlignVCenter
-                                            }
-                                        }
-
-                                        AppText {
-                                            Layout.preferredWidth: 74
-                                            horizontalAlignment: Text.AlignHCenter
-                                            text: scopesOverlay.formatTimeDiv( scopeCard.timeDiv )
-                                            font.pixelSize: App.fontMicro
-                                            font.bold: true
-                                            color: appTheme.windowText
-                                        }
-
-                                        AppToolButton {
-                                            Layout.preferredWidth: 20
-                                            Layout.preferredHeight: 20
-                                            padding: 0
-                                            focusPolicy: Qt.NoFocus
-                                            onClicked: scopeCard.stepTimeDiv( 1 )
-                                            contentItem: AppText {
-                                                text: "+"
-                                                font.pixelSize: App.fontSmall
-                                                font.bold: true
-                                                color: appTheme.windowText
-                                                horizontalAlignment: Text.AlignHCenter
-                                                verticalAlignment: Text.AlignVCenter
-                                            }
+                                        ScopeStepper {
+                                            valueText: scopesOverlay.formatTimeDiv( scopeCard.timeDiv )
+                                            canDecrement: scopeCard.timeDiv > UiUtils.timeDivSteps[0] * 1.0001
+                                            canIncrement: scopeCard.timeDiv < UiUtils.timeDivSteps[UiUtils.timeDivSteps.length - 1] * 0.9999
+                                            decrementToolTip: I18n.tr( "Decrease Time / Div" )
+                                            incrementToolTip: I18n.tr( "Increase Time / Div" )
+                                            onStepped: (dir) => scopeCard.stepTimeDiv( dir )
                                         }
                                     }
 
@@ -1468,7 +1639,7 @@ Item {
                                         Layout.fillWidth: true
                                         Layout.leftMargin: 3
                                         Layout.rightMargin: 1
-                                        spacing: 4
+                                        spacing: 6
 
                                         AppText {
                                             text: I18n.tr( "Time Pos" )
@@ -1501,45 +1672,15 @@ Item {
 
                                         Item { Layout.fillWidth: true }
 
-                                        AppToolButton {
-                                            Layout.preferredWidth: 20
-                                            Layout.preferredHeight: 20
-                                            padding: 0
-                                            focusPolicy: Qt.NoFocus
-                                            onClicked: scopeCard.stepTimePos( -1 )
-                                            contentItem: AppText {
-                                                text: "−"
-                                                font.pixelSize: App.fontSmall
-                                                font.bold: true
-                                                color: appTheme.windowText
-                                                horizontalAlignment: Text.AlignHCenter
-                                                verticalAlignment: Text.AlignVCenter
-                                            }
-                                        }
-
-                                        AppText {
-                                            Layout.preferredWidth: 74
-                                            horizontalAlignment: Text.AlignHCenter
-                                            text: scopesOverlay.formatTimePos( scopeCard.timePos )
-                                            font.pixelSize: App.fontMicro
-                                            font.bold: true
-                                            color: appTheme.windowText
-                                        }
-
-                                        AppToolButton {
-                                            Layout.preferredWidth: 20
-                                            Layout.preferredHeight: 20
-                                            padding: 0
-                                            focusPolicy: Qt.NoFocus
-                                            onClicked: scopeCard.stepTimePos( 1 )
-                                            contentItem: AppText {
-                                                text: "+"
-                                                font.pixelSize: App.fontSmall
-                                                font.bold: true
-                                                color: appTheme.windowText
-                                                horizontalAlignment: Text.AlignHCenter
-                                                verticalAlignment: Text.AlignVCenter
-                                            }
+                                        ScopeStepper {
+                                            valueText: scopesOverlay.formatTimePos( scopeCard.timePos )
+                                            decrementToolTip: I18n.tr( "Shift Time Position Left" )
+                                            incrementToolTip: I18n.tr( "Shift Time Position Right" )
+                                            readoutToolTip: Math.abs( scopeCard.timePos ) > 1e-12
+                                                            ? I18n.tr( "Double-click to reset" )
+                                                            : ""
+                                            onStepped: (dir) => scopeCard.stepTimePos( dir )
+                                            onResetRequested: scopeCard.resetTimePos()
                                         }
                                     }
                                 }
@@ -1579,6 +1720,254 @@ Item {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // ---- Pinned Multi-Oscilloscope preview (transparent, non-interactive) -
+    Item {
+        id: pinnedScopesOverlay
+        objectName: "pinnedScopesPreview"
+        readonly property var info: root.panelInfo( "scopes" )
+        readonly property var peekRect: info.peekRect || root.emptyRectObj
+        readonly property bool isTopCorner: info.corner === "tl" || info.corner === "tr"
+        readonly property bool hasScopes: !!( CircuitCanvas.wireScopes && CircuitCanvas.wireScopes.length > 0 )
+        readonly property bool peekActive: info.peekVisible === true
+            && hasScopes
+            && peekRect.w > 0
+            && peekRect.h > 0
+
+        // Snapshot of last live rect so fade-out stays anchored cleanly.
+        property real lastX: 0
+        property real lastY: 0
+        property real lastW: 0
+        property real lastH: 0
+
+        readonly property real liveH: Math.min( pinnedScopesColumn.implicitHeight, peekRect.h )
+        readonly property real liveY: isTopCorner
+            ? peekRect.y
+            : ( peekRect.y + peekRect.h - liveH )
+
+        function syncLastRect(): void {
+            if ( pinnedScopesOverlay.peekActive ) {
+                pinnedScopesOverlay.lastX = pinnedScopesOverlay.peekRect.x
+                pinnedScopesOverlay.lastW = pinnedScopesOverlay.peekRect.w
+                pinnedScopesOverlay.lastH = pinnedScopesOverlay.liveH
+                pinnedScopesOverlay.lastY = pinnedScopesOverlay.liveY
+            }
+        }
+
+        onPeekActiveChanged: {
+            if ( pinnedScopesOverlay.peekActive ) {
+                pinnedScopesOverlay.syncLastRect()
+                pinnedHoverMouse.armed = false
+                Qt.callLater( function() {
+                    if ( pinnedScopesOverlay.peekActive && !pinnedHoverMouse.containsMouse )
+                        pinnedHoverMouse.armed = true
+                } )
+            }
+        }
+        onPeekRectChanged: pinnedScopesOverlay.syncLastRect()
+        onLiveHChanged: pinnedScopesOverlay.syncLastRect()
+        onLiveYChanged: pinnedScopesOverlay.syncLastRect()
+
+        visible: ( pinnedScopesOverlay.peekActive || opacity > 0.01 )
+            && pinnedScopesOverlay.hasScopes
+            && width > 0
+            && height > 0
+        x: pinnedScopesOverlay.peekActive ? pinnedScopesOverlay.peekRect.x : pinnedScopesOverlay.lastX
+        y: pinnedScopesOverlay.peekActive ? pinnedScopesOverlay.liveY : pinnedScopesOverlay.lastY
+        width: pinnedScopesOverlay.peekActive ? pinnedScopesOverlay.peekRect.w : pinnedScopesOverlay.lastW
+        height: pinnedScopesOverlay.peekActive ? pinnedScopesOverlay.liveH : pinnedScopesOverlay.lastH
+        z: 2
+        clip: true
+        opacity: pinnedScopesOverlay.peekActive ? 1.0 : 0.0
+
+        Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+
+        ColumnLayout {
+            id: pinnedScopesColumn
+            width: pinnedScopesOverlay.width
+            spacing: 6
+
+            Repeater {
+                model: CircuitCanvas.wireScopes
+                delegate: Rectangle {
+                    id: pinnedScopeCard
+                    required property var modelData
+                    readonly property string scopeId: String( pinnedScopeCard.modelData.id || "" )
+                    property real timeDiv: Number( pinnedScopeCard.modelData.timeDiv || 1e-3 )
+                    property string voltDivText: "1 V/div"
+                    property bool paintQueued: false
+
+                    Layout.fillWidth: true
+                    implicitHeight: pinnedCardLayout.implicitHeight
+                    radius: 8
+                    color: "transparent"
+
+                    function paintNow(): void {
+                        pinnedScopeCard.paintQueued = false
+                        if ( !pinnedScopesOverlay.peekActive || !pinnedScopeScreen )
+                            return
+                        if ( pinnedScopeScreen.width < 2 || pinnedScopeScreen.height < 2 )
+                            return
+                        pinnedScopeCard.timeDiv = CircuitCanvas.wireScopeTimeDiv( pinnedScopeCard.scopeId )
+                        CircuitCanvas.paintPinnedOverlayScope(
+                            pinnedScopeScreen.slotId,
+                            pinnedScopeCard.scopeId,
+                            pinnedScopeScreen.width,
+                            pinnedScopeScreen.height,
+                            Screen.devicePixelRatio || 1
+                        )
+                        pinnedScopeCard.voltDivText = CircuitCanvas.overlayScopeVoltDivText(
+                            pinnedScopeCard.scopeId,
+                            pinnedScopeScreen.height
+                        )
+                    }
+
+                    function schedulePaint(): void {
+                        if ( !pinnedScopesOverlay.peekActive || pinnedScopeCard.paintQueued )
+                            return
+                        pinnedScopeCard.paintQueued = true
+                        Qt.callLater( pinnedScopeCard.paintNow )
+                    }
+
+                    Connections {
+                        target: CircuitCanvas
+                        function onPlotsChanged(): void { pinnedScopeCard.schedulePaint() }
+                        function onWireScopesChanged(): void { pinnedScopeCard.schedulePaint() }
+                    }
+
+                    Connections {
+                        target: pinnedScopesOverlay
+                        function onPeekActiveChanged(): void {
+                            if ( pinnedScopesOverlay.peekActive )
+                                pinnedScopeCard.schedulePaint()
+                        }
+                    }
+
+                    ColumnLayout {
+                        id: pinnedCardLayout
+                        anchors.fill: parent
+                        spacing: 0
+
+                        // Minimal translucent header: name, channel dots, V/div & Time/div.
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 22
+                            topLeftRadius: 8
+                            topRightRadius: 8
+                            bottomLeftRadius: 0
+                            bottomRightRadius: 0
+                            color: Oscilloscope.pinnedHeaderBg
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 7
+                                anchors.rightMargin: 7
+                                spacing: 5
+
+                                AppText {
+                                    text: pinnedScopeCard.modelData.name || ""
+                                    font.pixelSize: App.fontMicro
+                                    font.bold: true
+                                    color: Oscilloscope.cursorText
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 24
+                                }
+
+                                Row {
+                                    spacing: 3
+                                    Layout.alignment: Qt.AlignVCenter
+
+                                    Repeater {
+                                        model: pinnedScopeCard.modelData.channels || []
+                                        delegate: Rectangle {
+                                            id: pinnedChDot
+                                            required property var modelData
+                                            width: 6
+                                            height: 6
+                                            radius: 3
+                                            color: pinnedChDot.modelData.color
+                                        }
+                                    }
+                                }
+
+                                AppText {
+                                    text: pinnedScopeCard.voltDivText + " · " + scopesOverlay.formatTimeDiv( pinnedScopeCard.timeDiv )
+                                    font.pixelSize: App.fontTiny
+                                    color: Oscilloscope.cursorText
+                                    opacity: 0.78
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        // Translucent plot screen (waveforms + soft grid over canvas).
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 74
+                            topLeftRadius: 0
+                            topRightRadius: 0
+                            bottomLeftRadius: 8
+                            bottomRightRadius: 8
+                            color: Oscilloscope.pinnedPaperColor
+                            clip: true
+
+                            property real dpr: Screen.devicePixelRatio
+                            onDprChanged: pinnedScopeCard.schedulePaint()
+
+                            OverlayScopeScreen {
+                                id: pinnedScopeScreen
+                                anchors.fill: parent
+                                anchors.leftMargin: 1
+                                anchors.rightMargin: 1
+                                anchors.bottomMargin: 1
+                                onWidthChanged: pinnedScopeCard.schedulePaint()
+                                onHeightChanged: pinnedScopeCard.schedulePaint()
+                                Component.onCompleted: pinnedScopeCard.schedulePaint()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        z: 5
+                        radius: 8
+                        color: "transparent"
+                        border.color: Oscilloscope.pinnedBorderColor
+                        border.width: 1
+                    }
+                }
+            }
+        }
+
+        // Hovering over the pinned preview reveals the full interactive overlay.
+        // Uses MouseArea with acceptedButtons: Qt.NoButton so canvas drags never
+        // accidentally pop it open and no clicks are captured.
+        MouseArea {
+            id: pinnedHoverMouse
+            anchors.fill: parent
+            z: 10
+            enabled: pinnedScopesOverlay.peekActive
+            hoverEnabled: true
+            acceptedButtons: Qt.NoButton
+            property bool armed: true
+
+            onEntered: {
+                if ( !pinnedHoverMouse.armed || root.dragActive )
+                    return
+                if ( UiUtils.hasModalOverlay( root.Overlay.overlay, null ) )
+                    return
+                if ( root.hostWindow !== null && !root.hostWindow.active )
+                    return
+                hoverCloseTimer.stop()
+                CircuitPanel.setHoverPanel( "scopes" )
+                hoverCloseTimer.restart()
+            }
+            onExited: {
+                pinnedHoverMouse.armed = true
             }
         }
     }
@@ -1884,6 +2273,8 @@ Item {
             readonly property bool isPinned: info.pinned === true
             readonly property bool isActivePinned: info.activePinned === true
             readonly property bool isFloating: info.floating === true
+            readonly property bool isPeekPinned: info.peekPinned === true
+            readonly property bool canPeekPin: info.canPeekPin === true
             readonly property bool isDraggingThis: root.dragActive && root.dragPanelId === cornerBtn.panelId
 
             visible: cornerBtn.btnRect.w > 0 && cornerBtn.btnRect.h > 0
@@ -1930,9 +2321,10 @@ Item {
                 opacity: ( cornerBtn.isPinned || btnMouse.containsMouse || cornerBtn.isFloating ) ? 1.0 : 0.68
             }
 
-            // Pin indicator dot when another pinned panel is active in the same corner.
+            // Pin indicator dot when another docked panel is active in the same corner,
+            // or when this panel has its compact preview pinned.
             Rectangle {
-                visible: cornerBtn.isPinned && !cornerBtn.isActivePinned
+                visible: ( cornerBtn.isPinned && !cornerBtn.isActivePinned ) || cornerBtn.isPeekPinned
                 width: 4
                 height: 4
                 radius: 2
@@ -1978,7 +2370,13 @@ Item {
                     if ( m.button === Qt.RightButton ) {
                         singleClickTimer.stop()
                         hoverCloseTimer.stop()
-                        cornerBtnMenu.openFor( cornerBtn.panelId, String( cornerBtn.info.corner || "tl" ), cornerBtn.isPinned )
+                        cornerBtnMenu.openFor(
+                            cornerBtn.panelId,
+                            String( cornerBtn.info.corner || "tl" ),
+                            cornerBtn.isPinned,
+                            cornerBtn.canPeekPin,
+                            cornerBtn.isPeekPinned
+                        )
                         return
                     }
                     var pt = btnMouse.mapToItem( root, m.x, m.y )
@@ -2044,6 +2442,8 @@ Item {
                         return name + " — " + I18n.tr( "Docked (click to collapse, double-click for hover mode, drag to move)" )
                     if ( cornerBtn.isPinned )
                         return name + " — " + I18n.tr( "Docked (click to show, double-click for hover mode, drag to move)" )
+                    if ( cornerBtn.isPeekPinned )
+                        return name + " — " + I18n.tr( "Pinned (hover to expand, double-click to dock, drag to move)" )
                     return name + " — " + I18n.tr( "Hover mode (click to open/close, double-click to dock, drag to move)" )
                 }
             }
@@ -2058,11 +2458,15 @@ Item {
         property string targetPanelId: ""
         property string targetCorner: "tl"
         property bool targetPinned: false
+        property bool targetCanPeekPin: false
+        property bool targetPeekPinned: false
 
-        function openFor( panelId: string, corner: string, pinned: bool ): void {
+        function openFor( panelId: string, corner: string, pinned: bool, canPeekPin: bool, peekPinned: bool ): void {
             targetPanelId = panelId
             targetCorner = corner
             targetPinned = pinned
+            targetCanPeekPin = canPeekPin
+            targetPeekPinned = peekPinned
             popup()
         }
 
@@ -2070,6 +2474,12 @@ Item {
             text: cornerBtnMenu.targetPinned ? I18n.tr( "Switch to Hover Mode" ) : I18n.tr( "Switch to Docked Mode" )
             iconLigature: cornerBtnMenu.targetPinned ? "visibility_off" : "visibility"
             onTriggered: CircuitPanel.setPanelPinned( cornerBtnMenu.targetPanelId, !cornerBtnMenu.targetPinned )
+        }
+        ContextMenuItem {
+            visible: cornerBtnMenu.targetCanPeekPin
+            text: cornerBtnMenu.targetPeekPinned ? I18n.tr( "Unpin" ) : I18n.tr( "Pin" )
+            iconLigature: "push_pin"
+            onTriggered: CircuitPanel.setPanelPeekPinned( cornerBtnMenu.targetPanelId, !cornerBtnMenu.targetPeekPinned )
         }
         ContextMenuSeparator {}
         ContextMenuItem {

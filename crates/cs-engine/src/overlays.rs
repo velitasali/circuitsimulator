@@ -23,6 +23,7 @@ pub const DEFAULT_LEFT_WIDTH: i32 = 260;
 pub const DEFAULT_RIGHT_WIDTH: i32 = 360;
 pub const MIN_PANEL_W: i32 = 180;
 pub const MIN_PANEL_H: i32 = 100;
+pub const PEEK_MAX_WIDTH: i32 = 240;
 pub const MIN_SPLIT_RATIO: f64 = 0.15;
 pub const MAX_SPLIT_RATIO: f64 = 0.85;
 
@@ -145,6 +146,11 @@ impl PanelId {
             Self::SimLog | Self::CompLog => 340,
         }
     }
+
+    /// Whether this overlay supports being pinned as a compact glanceable preview.
+    pub fn can_peek_pin(self) -> bool {
+        matches!(self, Self::Scopes)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +176,8 @@ pub struct OverlayLayoutConfig {
     pub order: BTreeMap<String, Vec<String>>,
     pub pinned: BTreeMap<String, bool>,
     pub active_pinned: BTreeMap<String, String>,
+    pub peek_pinned_left: Option<String>,
+    pub peek_pinned_right: Option<String>,
     pub left_width: i32,
     pub right_width: i32,
     pub floating_widths: BTreeMap<String, i32>,
@@ -200,6 +208,8 @@ impl Default for OverlayLayoutConfig {
             order,
             pinned,
             active_pinned,
+            peek_pinned_left: Some(PanelId::Scopes.as_str().into()),
+            peek_pinned_right: None,
             left_width: DEFAULT_LEFT_WIDTH,
             right_width: DEFAULT_RIGHT_WIDTH,
             floating_widths,
@@ -235,6 +245,26 @@ impl OverlayLayoutConfig {
                 .clamp(MIN_PANEL_W, 1200);
             self.floating_widths.insert(key.into(), fw);
         }
+        let valid_peek = |opt: &Option<String>, expect_left: bool| -> Option<String> {
+            let p = opt.as_deref().and_then(PanelId::parse)?;
+            if !p.can_peek_pin() {
+                return None;
+            }
+            let key = p.as_str();
+            let corner = self
+                .corners
+                .get(key)
+                .and_then(|c| Corner::parse(c))
+                .unwrap_or_else(|| p.default_corner());
+            let is_docked = self.pinned.get(key).copied().unwrap_or(false);
+            if corner.is_left() == expect_left && !is_docked {
+                Some(key.into())
+            } else {
+                None
+            }
+        };
+        self.peek_pinned_left = valid_peek(&self.peek_pinned_left, true);
+        self.peek_pinned_right = valid_peek(&self.peek_pinned_right, false);
     }
 }
 
@@ -266,6 +296,10 @@ pub struct PanelLayout {
     pub floating: bool,
     pub pinned: bool,
     pub active_pinned: bool,
+    pub can_peek_pin: bool,
+    pub peek_pinned: bool,
+    pub peek_visible: bool,
+    pub peek_rect: IRect,
     pub corner: String,
     pub is_left: bool,
     pub rect: IRect,
@@ -338,6 +372,8 @@ pub struct Overlays {
     corner_panels: [Vec<PanelId>; 4],
     pinned: BTreeMap<PanelId, bool>,
     active_pinned: [Option<PanelId>; 4],
+    peek_pinned_left: Option<PanelId>,
+    peek_pinned_right: Option<PanelId>,
     floating_panel: Option<PanelId>,
     floating_reason: FloatingReason,
     left_width: i32,
@@ -444,6 +480,27 @@ impl Overlays {
             };
         }
 
+        let peek_pinned_left = clean
+            .peek_pinned_left
+            .as_deref()
+            .and_then(PanelId::parse)
+            .filter(|&p| {
+                p.can_peek_pin()
+                    && !pinned.get(&p).copied().unwrap_or(false)
+                    && (corner_panels[Corner::Tl.index()].contains(&p)
+                        || corner_panels[Corner::Bl.index()].contains(&p))
+            });
+        let peek_pinned_right = clean
+            .peek_pinned_right
+            .as_deref()
+            .and_then(PanelId::parse)
+            .filter(|&p| {
+                p.can_peek_pin()
+                    && !pinned.get(&p).copied().unwrap_or(false)
+                    && (corner_panels[Corner::Tr.index()].contains(&p)
+                        || corner_panels[Corner::Br.index()].contains(&p))
+            });
+
         let mut s = Self {
             view_w: 0,
             view_h: 0,
@@ -458,6 +515,8 @@ impl Overlays {
             corner_panels,
             pinned,
             active_pinned,
+            peek_pinned_left,
+            peek_pinned_right,
             floating_panel: None,
             floating_reason: FloatingReason::Hover,
             left_width: clean.left_width,
@@ -508,6 +567,8 @@ impl Overlays {
             order,
             pinned,
             active_pinned,
+            peek_pinned_left: self.peek_pinned_left.map(|p| p.as_str().into()),
+            peek_pinned_right: self.peek_pinned_right.map(|p| p.as_str().into()),
             left_width: self.left_width,
             right_width: self.right_width,
             floating_widths,
@@ -558,6 +619,18 @@ impl Overlays {
 
     pub fn is_pinned(&self, p: PanelId) -> bool {
         self.pinned.get(&p).copied().unwrap_or(false)
+    }
+
+    pub fn is_peek_pinned(&self, p: PanelId) -> bool {
+        self.peek_pinned_left == Some(p) || self.peek_pinned_right == Some(p)
+    }
+
+    pub fn peek_pinned_on_side(&self, is_left: bool) -> Option<PanelId> {
+        if is_left {
+            self.peek_pinned_left
+        } else {
+            self.peek_pinned_right
+        }
     }
 
     pub fn is_panel_visible(&self, p: PanelId) -> bool {
@@ -764,6 +837,12 @@ impl Overlays {
             if self.floating_panel == Some(panel) {
                 self.floating_panel = None;
             }
+            if self.peek_pinned_left == Some(panel) {
+                self.peek_pinned_left = None;
+            }
+            if self.peek_pinned_right == Some(panel) {
+                self.peek_pinned_right = None;
+            }
         } else if self.active_pinned[ci] == Some(panel) {
             self.active_pinned[ci] = self.corner_panels[ci]
                 .iter()
@@ -773,6 +852,93 @@ impl Overlays {
         self.last_interacted = Some(panel);
         self.relayout();
         true
+    }
+
+    /// Sets whether `panel` is pinned as a compact glanceable preview on its side.
+    ///
+    /// - Only panels with `PanelId::can_peek_pin()` can be peek-pinned.
+    /// - At most one panel can be peek-pinned per side (left / right); pinning a
+    ///   new panel on a side replaces any previous pinned panel on that side.
+    /// - Pinning a currently docked panel switches it out of docked mode.
+    ///
+    /// Returns `true` if layout/config changed.
+    pub fn set_panel_peek_pinned(&mut self, panel: PanelId, peek_pin: bool) -> bool {
+        if peek_pin && !panel.can_peek_pin() {
+            return false;
+        }
+        let corner = self.corner_of(panel);
+        let ci = corner.index();
+        let is_left = corner.is_left();
+
+        if !peek_pin {
+            let mut changed = false;
+            if self.peek_pinned_left == Some(panel) {
+                self.peek_pinned_left = None;
+                changed = true;
+            }
+            if self.peek_pinned_right == Some(panel) {
+                self.peek_pinned_right = None;
+                changed = true;
+            }
+            if changed {
+                self.relayout();
+            }
+            return changed;
+        }
+
+        let already_pinned_on_side = if is_left {
+            self.peek_pinned_left == Some(panel)
+        } else {
+            self.peek_pinned_right == Some(panel)
+        };
+        if already_pinned_on_side && !self.is_pinned(panel) {
+            if self.floating_panel == Some(panel) && self.floating_reason == FloatingReason::Focused
+            {
+                self.floating_reason = FloatingReason::Hover;
+                self.relayout();
+                return true;
+            }
+            return false;
+        }
+
+        // Pinning switches a docked panel out of docked mode so its compact preview can appear.
+        if self.is_pinned(panel) {
+            self.pinned.insert(panel, false);
+            if self.active_pinned[ci] == Some(panel) {
+                self.active_pinned[ci] = self.corner_panels[ci]
+                    .iter()
+                    .copied()
+                    .find(|&p| p != panel && self.is_pinned(p));
+            }
+        }
+
+        if is_left {
+            self.peek_pinned_left = Some(panel);
+            if self.peek_pinned_right == Some(panel) {
+                self.peek_pinned_right = None;
+            }
+        } else {
+            self.peek_pinned_right = Some(panel);
+            if self.peek_pinned_left == Some(panel) {
+                self.peek_pinned_left = None;
+            }
+        }
+
+        // If the panel was focused-floating when pinned, downgrade to hover so moving
+        // off the full overlay smoothly reveals the compact pinned preview.
+        if self.floating_panel == Some(panel) && self.floating_reason == FloatingReason::Focused {
+            self.floating_reason = FloatingReason::Hover;
+        }
+
+        self.toolbar_raised = false;
+        self.last_interacted = Some(panel);
+        self.relayout();
+        true
+    }
+
+    pub fn toggle_panel_peek_pinned(&mut self, panel: PanelId) -> bool {
+        let next = !self.is_peek_pinned(panel);
+        self.set_panel_peek_pinned(panel, next)
     }
 
     /// Hover enter/leave on a corner icon button.
@@ -916,6 +1082,15 @@ impl Overlays {
         }
         if self.floating_panel == Some(panel) {
             self.floating_panel = None;
+        }
+        if self.is_peek_pinned(panel) && old.is_left() != target.is_left() {
+            if target.is_left() {
+                self.peek_pinned_right = None;
+                self.peek_pinned_left = Some(panel);
+            } else {
+                self.peek_pinned_left = None;
+                self.peek_pinned_right = Some(panel);
+            }
         }
         self.last_interacted = Some(panel);
         self.relayout();
@@ -1448,6 +1623,10 @@ fn layout(s: &Overlays) -> OverlaySnapshot {
                 floating: false,
                 pinned: s.is_pinned(p),
                 active_pinned: s.active_pinned[c.index()] == Some(p),
+                can_peek_pin: p.can_peek_pin(),
+                peek_pinned: s.is_peek_pinned(p),
+                peek_visible: false,
+                peek_rect: IRect::default(),
                 corner: c.as_str().into(),
                 is_left: c.is_left(),
                 rect: IRect::default(),
@@ -1554,6 +1733,22 @@ fn layout(s: &Overlays) -> OverlaySnapshot {
         }
     }
 
+    let floating_height = |panel: PanelId, corner: Corner| -> i32 {
+        if let Some(&content_h) = s.floating_content_heights.get(&panel) {
+            let max_h = if corner.is_top() {
+                avail_h
+            } else {
+                ((avail_h as f64 * 0.72).round() as i32).clamp(240.min(avail_h), avail_h)
+            };
+            let min_h = 120.min(max_h);
+            content_h.clamp(min_h, max_h)
+        } else if corner.is_top() {
+            avail_h
+        } else {
+            ((avail_h as f64 * 0.55).round() as i32).clamp(240.min(avail_h), avail_h)
+        }
+    };
+
     // Floating hover / focused overlay (shifted inside the button strip so it
     // never overlaps any always-visible docked panel or corner button strip).
     let mut active_floating = None;
@@ -1561,19 +1756,7 @@ fn layout(s: &Overlays) -> OverlaySnapshot {
         if !s.is_pinned(fp) && avail_h > 0 {
             let corner = s.corner_of(fp);
             let pref_w = s.floating_width(fp);
-            let fh = if let Some(&content_h) = s.floating_content_heights.get(&fp) {
-                let max_h = if corner.is_top() {
-                    avail_h
-                } else {
-                    ((avail_h as f64 * 0.72).round() as i32).clamp(240.min(avail_h), avail_h)
-                };
-                let min_h = 120.min(max_h);
-                content_h.clamp(min_h, max_h)
-            } else if corner.is_top() {
-                avail_h
-            } else {
-                ((avail_h as f64 * 0.55).round() as i32).clamp(240.min(avail_h), avail_h)
-            };
+            let fh = floating_height(fp, corner);
             let fy = if corner.is_top() {
                 top_min
             } else {
@@ -1604,6 +1787,59 @@ fn layout(s: &Overlays) -> OverlaySnapshot {
                     l.z = 7;
                     l.resize = resize_rect;
                 }
+            }
+        }
+    }
+
+    // Compact pinned previews (at most one per side). Shown only when that side
+    // has neither a visible docked panel nor an active full floating overlay.
+    let has_left_floating = active_floating.is_some_and(|fp| s.corner_of(fp).is_left());
+    let has_right_floating = active_floating.is_some_and(|fp| !s.corner_of(fp).is_left());
+    for (is_left, peek_opt, has_dock, has_floating) in [
+        (true, s.peek_pinned_left, has_left_dock, has_left_floating),
+        (
+            false,
+            s.peek_pinned_right,
+            has_right_dock,
+            has_right_floating,
+        ),
+    ] {
+        let Some(p) = peek_opt else {
+            continue;
+        };
+        if has_dock
+            || has_floating
+            || !p.can_peek_pin()
+            || s.is_pinned(p)
+            || s.corner_of(p).is_left() != is_left
+            || avail_h <= 0
+        {
+            continue;
+        }
+        let corner = s.corner_of(p);
+        let ph = floating_height(p, corner);
+        let py = if corner.is_top() {
+            top_min
+        } else {
+            (bottom_max - ph).max(top_min)
+        };
+        let pref_w = s.floating_width(p).min(PEEK_MAX_WIDTH);
+        let (px, pw) = if is_left {
+            let px = left_btn_x + STRIP_W + PANEL_GAP;
+            let avail_w = (s.view_w - margin - px).max(0);
+            let pw = clamp_i(pref_w, MIN_PANEL_W.min(avail_w), avail_w);
+            (px, pw)
+        } else {
+            let right_edge = right_btn_x - PANEL_GAP;
+            let avail_w = (right_edge - margin).max(0);
+            let pw = clamp_i(pref_w, MIN_PANEL_W.min(avail_w), avail_w);
+            let px = (right_edge - pw).max(margin);
+            (px, pw)
+        };
+        if pw > 0 && ph > 0 {
+            if let Some(l) = panels.get_mut(&p) {
+                l.peek_visible = true;
+                l.peek_rect = IRect::new(px, py, pw, ph);
             }
         }
     }
@@ -1778,15 +2014,18 @@ mod tests {
         assert_eq!(o.corner_of(PanelId::SimLog), Corner::Br);
         assert_eq!(o.corner_of(PanelId::CompLog), Corner::Br);
 
-        // Components and Files start in hover mode on TL; Properties and Scopes start in hover mode on BL.
+        // Components and Files start in hover mode on TL; Properties and Scopes start in hover mode on BL,
+        // with Scopes pinned by default as a compact preview.
         assert!(!o.is_pinned(PanelId::Components));
         assert!(!o.is_pinned(PanelId::Files));
         assert!(!o.is_pinned(PanelId::Properties));
         assert!(!o.is_pinned(PanelId::Scopes));
+        assert!(o.is_peek_pinned(PanelId::Scopes));
         assert!(!snap.panels[&PanelId::Components].visible);
         assert!(!snap.panels[&PanelId::Files].visible);
         assert!(!snap.panels[&PanelId::Properties].visible);
         assert!(!snap.panels[&PanelId::Scopes].visible);
+        assert!(snap.panels[&PanelId::Scopes].peek_visible);
 
         // Editor (TR) and SimLog + CompLog (BR) start always visible, sharing the right column.
         assert!(o.is_pinned(PanelId::Editor));
@@ -2268,5 +2507,139 @@ mod tests {
         // Docking ignores floating_content_heights and fills available height.
         assert!(o.set_panel_pinned(PanelId::Properties, true));
         assert_eq!(o.snapshot().panels[&PanelId::Properties].rect.h, avail_h);
+    }
+
+    #[test]
+    fn only_select_overlays_can_be_peek_pinned() {
+        let mut o = sized();
+        for p in PanelId::ALL {
+            if p == PanelId::Scopes {
+                assert!(p.can_peek_pin());
+                assert!(o.snapshot().panels[&p].can_peek_pin);
+            } else {
+                assert!(!p.can_peek_pin());
+                assert!(!o.snapshot().panels[&p].can_peek_pin);
+                assert!(!o.set_panel_peek_pinned(p, true));
+                assert!(!o.is_peek_pinned(p));
+            }
+        }
+    }
+
+    #[test]
+    fn peek_pinned_scopes_visibility_suppression_and_geometry() {
+        let mut o = sized();
+
+        // Scopes starts pinned by default on BL. Unpinning hides the preview and
+        // preserves available_area, fit_area, and toolbar geometry.
+        assert!(o.is_peek_pinned(PanelId::Scopes));
+        assert!(o.set_panel_peek_pinned(PanelId::Scopes, false));
+        assert!(!o.is_peek_pinned(PanelId::Scopes));
+        assert!(!o.snapshot().panels[&PanelId::Scopes].peek_visible);
+        let snap_before = o.snapshot().clone();
+
+        // Re-pin Scopes (BL). Right side has Editor & SimLog docked by default,
+        // which must NOT suppress the left-pinned Scopes preview.
+        assert!(o.set_panel_peek_pinned(PanelId::Scopes, true));
+        assert!(o.is_peek_pinned(PanelId::Scopes));
+        assert_eq!(o.peek_pinned_on_side(true), Some(PanelId::Scopes));
+        assert_eq!(o.peek_pinned_on_side(false), None);
+
+        let snap = o.snapshot().clone();
+        let sc = &snap.panels[&PanelId::Scopes];
+        assert!(!sc.visible, "pinned preview must not show full overlay");
+        assert!(!sc.floating);
+        assert!(sc.peek_pinned);
+        assert!(sc.peek_visible);
+        assert_eq!(sc.peek_rect.w, PEEK_MAX_WIDTH);
+        assert!(sc.peek_rect.h > 0);
+        // Pinning does not shift available_area, fit_area, or toolbar.
+        assert_eq!(snap.available_area, snap_before.available_area);
+        assert_eq!(snap.fit_area, snap_before.fit_area);
+        assert_eq!(snap.toolbar, snap_before.toolbar);
+
+        // Hovering Scopes itself opens the full overlay and hides the pinned preview.
+        // The full floating overlay completely covers the pinned preview rect.
+        assert!(o.set_hover_panel(Some(PanelId::Scopes)));
+        let sc_hov = &o.snapshot().panels[&PanelId::Scopes];
+        assert!(sc_hov.visible && sc_hov.floating);
+        assert!(!sc_hov.peek_visible);
+        assert_eq!(sc_hov.rect.x, sc.peek_rect.x);
+        assert!(sc_hov.rect.w >= sc.peek_rect.w);
+        assert!(sc_hov.rect.y <= sc.peek_rect.y);
+        assert!(sc_hov.rect.y + sc_hov.rect.h >= sc.peek_rect.y + sc.peek_rect.h);
+
+        // Leaving hover restores the pinned preview.
+        assert!(o.set_hover_panel(None));
+        assert!(o.snapshot().panels[&PanelId::Scopes].peek_visible);
+        assert!(!o.snapshot().panels[&PanelId::Scopes].visible);
+
+        // Hovering another overlay on the same side hides the pinned preview.
+        assert!(o.set_hover_panel(Some(PanelId::Components)));
+        assert!(o.snapshot().panels[&PanelId::Components].visible);
+        assert!(!o.snapshot().panels[&PanelId::Scopes].peek_visible);
+        assert!(o.set_hover_panel(None));
+        assert!(o.snapshot().panels[&PanelId::Scopes].peek_visible);
+
+        // Docking another overlay on the same side suppresses the pinned preview,
+        // while remembering that Scopes is pinned.
+        assert!(o.set_panel_pinned(PanelId::Components, true));
+        assert!(o.is_peek_pinned(PanelId::Scopes));
+        assert!(!o.snapshot().panels[&PanelId::Scopes].peek_visible);
+
+        // Collapsing the docked panel on that side allows the pinned preview to reappear.
+        assert_eq!(o.button_clicked(PanelId::Components), (true, true));
+        assert!(!o.snapshot().panels[&PanelId::Components].visible);
+        assert!(o.snapshot().panels[&PanelId::Scopes].peek_visible);
+    }
+
+    #[test]
+    fn peek_pin_dock_transition_side_move_and_config_roundtrip() {
+        let mut o = sized();
+
+        // Pinning a docked panel undocks it and enables peek-pin.
+        assert!(o.set_panel_pinned(PanelId::Scopes, true));
+        assert!(o.is_pinned(PanelId::Scopes));
+        assert!(!o.is_peek_pinned(PanelId::Scopes));
+        assert!(o.set_panel_peek_pinned(PanelId::Scopes, true));
+        assert!(!o.is_pinned(PanelId::Scopes));
+        assert!(o.is_peek_pinned(PanelId::Scopes));
+        assert!(o.snapshot().panels[&PanelId::Scopes].peek_visible);
+
+        // Moving Scopes to the right side moves the peek-pin to right and respects right docks.
+        assert!(o.move_panel_to_corner(PanelId::Scopes, Corner::Br));
+        assert_eq!(o.peek_pinned_on_side(true), None);
+        assert_eq!(o.peek_pinned_on_side(false), Some(PanelId::Scopes));
+        // Right side has Editor/SimLog docked by default -> suppressed.
+        assert!(!o.snapshot().panels[&PanelId::Scopes].peek_visible);
+
+        // Undocking right panels lets the right-pinned Scopes preview appear.
+        o.set_panel_pinned(PanelId::Editor, false);
+        o.set_panel_pinned(PanelId::SimLog, false);
+        o.set_panel_pinned(PanelId::CompLog, false);
+        assert!(o.snapshot().panels[&PanelId::Scopes].peek_visible);
+
+        // Config roundtrip preserves peek-pin on the right side.
+        let cfg = o.to_config();
+        assert_eq!(cfg.peek_pinned_left, None);
+        assert_eq!(cfg.peek_pinned_right.as_deref(), Some("scopes"));
+        let json = serde_json::to_string(&cfg).expect("serialize");
+        let parsed: OverlayLayoutConfig = serde_json::from_str(&json).expect("deserialize");
+        let mut restored = Overlays::from_config(&parsed);
+        restored.set_view_size(1200, 800);
+        assert_eq!(restored.peek_pinned_on_side(false), Some(PanelId::Scopes));
+        assert!(restored.snapshot().panels[&PanelId::Scopes].peek_visible);
+
+        // Docking a peek-pinned panel clears its peek-pin.
+        assert!(restored.set_panel_pinned(PanelId::Scopes, true));
+        assert!(!restored.is_peek_pinned(PanelId::Scopes));
+        assert_eq!(restored.peek_pinned_on_side(false), None);
+
+        // Invalid peek-pin entries in external configs are sanitized on clamp.
+        let mut bad = OverlayLayoutConfig::default();
+        bad.peek_pinned_left = Some("components".into()); // not pinnable
+        bad.peek_pinned_right = Some("scopes".into()); // scopes is on BL, not right
+        bad.clamp();
+        assert_eq!(bad.peek_pinned_left, None);
+        assert_eq!(bad.peek_pinned_right, None);
     }
 }

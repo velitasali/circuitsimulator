@@ -119,6 +119,8 @@ Item {
             return true
         if ( root.floatingPanelId === "properties" && propsFocusScope.activeFocus )
             return true
+        if ( root.floatingPanelId === "scopes" && scopesOverlay.editingScopeId !== "" )
+            return true
         if ( root.floatingPanelId === "editor" && EditorPanel.focused )
             return true
         return false
@@ -179,6 +181,7 @@ Item {
         sequence: "Escape"
         enabled: root.dragActive
                  || ( root.floatingPanelId !== ""
+                      && scopesOverlay.editingScopeId === ""
                       && !EditorPanel.completionVisible
                       && !CommandCenter.visible
                       && !TabSwitcher.visible
@@ -793,11 +796,16 @@ Item {
         panelId: "scopes"
 
         property string hoveredScopeId: ""
+        property string editingScopeId: ""
 
         onVisibleChanged: {
-            if ( !scopesOverlay.visible && scopesOverlay.hoveredScopeId !== "" ) {
-                scopesOverlay.hoveredScopeId = ""
-                CircuitCanvas.setHoveredWireScope( "" )
+            if ( !scopesOverlay.visible ) {
+                if ( scopesOverlay.editingScopeId !== "" )
+                    scopesOverlay.editingScopeId = ""
+                if ( scopesOverlay.hoveredScopeId !== "" ) {
+                    scopesOverlay.hoveredScopeId = ""
+                    CircuitCanvas.setHoveredWireScope( "" )
+                }
             }
         }
 
@@ -932,6 +940,7 @@ Item {
                                 id: scopeCard
                                 required property var modelData
                                 readonly property string scopeId: String( scopeCard.modelData.id || "" )
+                                readonly property bool isEditingName: scopesOverlay.editingScopeId === scopeCard.scopeId
                                 property real timeDiv: Number( scopeCard.modelData.timeDiv || 1e-3 )
                                 property real timePos: Number( scopeCard.modelData.timePos || 0.0 )
                                 property string voltDivText: "1 V/div"
@@ -944,7 +953,41 @@ Item {
                                 border.color: cardHover.hovered ? appTheme.highlight : appTheme.mid
                                 border.width: 1
 
-                                Component.onDestruction: scopesOverlay.clearHoveredScope( scopeCard.scopeId )
+                                Component.onDestruction: {
+                                    scopesOverlay.clearHoveredScope( scopeCard.scopeId )
+                                    if ( scopesOverlay.editingScopeId === scopeCard.scopeId )
+                                        scopesOverlay.editingScopeId = ""
+                                }
+
+                                function beginRename(): void {
+                                    scopesOverlay.editingScopeId = scopeCard.scopeId
+                                    if ( scopesOverlay.info.floating === true )
+                                        CircuitPanel.openPanel( "scopes" )
+                                    nameEdit.text = String( scopeCard.modelData.name || "" )
+                                    nameEdit.forceActiveFocus()
+                                    nameEdit.selectAll()
+                                }
+
+                                function commitRename(): void {
+                                    if ( !scopeCard.isEditingName )
+                                        return
+                                    var trimmed = nameEdit.text.trim()
+                                    var current = String( scopeCard.modelData.name || "" )
+                                    scopesOverlay.editingScopeId = ""
+                                    if ( trimmed.length > 0 && trimmed !== current )
+                                        CircuitCanvas.renameWireScope( scopeCard.scopeId, trimmed )
+                                    Qt.callLater( root.restoreCanvasFocusIfUnfocused )
+                                    root.scheduleHoverClose()
+                                }
+
+                                function cancelRename(): void {
+                                    if ( !scopeCard.isEditingName )
+                                        return
+                                    scopesOverlay.editingScopeId = ""
+                                    nameEdit.text = String( scopeCard.modelData.name || "" )
+                                    Qt.callLater( root.restoreCanvasFocusIfUnfocused )
+                                    root.scheduleHoverClose()
+                                }
 
                                 HoverHandler {
                                     id: cardHover
@@ -953,6 +996,44 @@ Item {
                                             scopesOverlay.setHoveredScope( scopeCard.scopeId )
                                         else
                                             scopesOverlay.clearHoveredScope( scopeCard.scopeId )
+                                    }
+                                }
+
+                                TapHandler {
+                                    acceptedButtons: Qt.RightButton
+                                    enabled: !scopeCard.isEditingName
+                                    onTapped: {
+                                        CircuitPanel.overlayClicked( "scopes" )
+                                        scopeCardMenu.popup()
+                                    }
+                                }
+
+                                AppContextMenu {
+                                    id: scopeCardMenu
+                                    onClosed: root.scheduleHoverClose()
+
+                                    ContextMenuItem {
+                                        text: I18n.tr( "Rename" )
+                                        iconLigature: "edit"
+                                        onTriggered: Qt.callLater( scopeCard.beginRename )
+                                    }
+
+                                    ContextMenuItem {
+                                        text: I18n.tr( "Reset Time Pos" )
+                                        iconLigature: "restart_alt"
+                                        enabled: Math.abs( scopeCard.timePos ) > 1e-12
+                                        onTriggered: scopeCard.resetTimePos()
+                                    }
+
+                                    ContextMenuSeparator {}
+
+                                    ContextMenuItem {
+                                        text: I18n.tr( "Remove Scope" )
+                                        iconLigature: "delete"
+                                        onTriggered: {
+                                            scopesOverlay.clearHoveredScope( scopeCard.scopeId )
+                                            CircuitCanvas.removeWireScope( scopeCard.scopeId )
+                                        }
                                     }
                                 }
 
@@ -1039,36 +1120,160 @@ Item {
 
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Layout.leftMargin: 3
+                                        Layout.preferredHeight: 22
+                                        Layout.leftMargin: 0
                                         Layout.rightMargin: 1
                                         spacing: 6
 
-                                        AppText {
-                                            text: scopeCard.modelData.name || ""
-                                            font.pixelSize: App.fontSmall
-                                            font.bold: true
-                                            color: appTheme.windowText
-                                            elide: Text.ElideRight
+                                        RowLayout {
+                                            id: titleAndDots
+                                            visible: !scopeCard.isEditingName
+                                            Layout.fillWidth: true
+                                            spacing: 5
+
+                                            Rectangle {
+                                                id: scopeTitlePill
+                                                readonly property bool titleHovered: scopeTitleMouse.containsMouse && !scopeCardMenu.opened
+                                                readonly property real maxTitleWidth: Math.max( 28, titleAndDots.width - chDotsRow.implicitWidth - 5 )
+                                                Layout.preferredWidth: Math.min( scopeTitleText.implicitWidth + 8, maxTitleWidth )
+                                                Layout.preferredHeight: 20
+                                                radius: 5
+                                                color: scopeTitleMouse.pressed
+                                                       ? Qt.rgba( appTheme.windowText.r, appTheme.windowText.g, appTheme.windowText.b, 0.16 )
+                                                       : ( titleHovered
+                                                           ? Qt.rgba( appTheme.windowText.r, appTheme.windowText.g, appTheme.windowText.b, 0.08 )
+                                                           : "transparent" )
+                                                border.width: 1
+                                                border.color: titleHovered
+                                                              ? Qt.rgba( appTheme.windowText.r, appTheme.windowText.g, appTheme.windowText.b, 0.22 )
+                                                              : "transparent"
+
+                                                Behavior on color { ColorAnimation { duration: 90 } }
+                                                Behavior on border.color { ColorAnimation { duration: 90 } }
+
+                                                AppText {
+                                                    id: scopeTitleText
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    anchors.left: parent.left
+                                                    anchors.right: parent.right
+                                                    anchors.leftMargin: 4
+                                                    anchors.rightMargin: 4
+                                                    text: scopeCard.modelData.name || ""
+                                                    font.pixelSize: App.fontSmall
+                                                    font.bold: true
+                                                    color: appTheme.windowText
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                MouseArea {
+                                                    id: scopeTitleMouse
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    acceptedButtons: Qt.LeftButton
+                                                    cursorShape: Qt.IBeamCursor
+                                                    ToolTip.visible: scopeTitlePill.titleHovered
+                                                    ToolTip.delay: 600
+                                                    ToolTip.text: I18n.tr( "Click to rename" )
+                                                    onClicked: scopeCard.beginRename()
+                                                }
+                                            }
+
+                                            Row {
+                                                id: chDotsRow
+                                                spacing: 4
+
+                                                Repeater {
+                                                    model: scopeCard.modelData.channels || []
+                                                    delegate: Rectangle {
+                                                        id: chDot
+                                                        required property var modelData
+                                                        width: 8
+                                                        height: 8
+                                                        radius: 4
+                                                        color: chDot.modelData.color
+                                                    }
+                                                }
+                                            }
+
+                                            Item { Layout.fillWidth: true }
                                         }
 
-                                        Row {
-                                            spacing: 4
+                                        AppTextField {
+                                            id: nameEdit
+                                            visible: scopeCard.isEditingName
                                             Layout.fillWidth: true
+                                            Layout.preferredHeight: 22
+                                            font.pixelSize: App.fontSmall
+                                            font.bold: true
+                                            topPadding: 1
+                                            bottomPadding: 1
+                                            leftPadding: 6
+                                            rightPadding: 6
+                                            selectByMouse: true
+                                            placeholderText: I18n.tr( "Scope name" )
+                                            onPressed: CircuitPanel.overlayClicked( "scopes" )
+                                            onActiveFocusChanged: {
+                                                if ( nameEdit.activeFocus && scopesOverlay.info.floating === true ) {
+                                                    CircuitPanel.openPanel( "scopes" )
+                                                } else if ( !nameEdit.activeFocus && scopeCard.isEditingName ) {
+                                                    if ( nameEdit._contextMenu && nameEdit._contextMenu.visible )
+                                                        return
+                                                    scopeCard.commitRename()
+                                                }
+                                            }
+                                            onAccepted: scopeCard.commitRename()
+                                            Keys.onEscapePressed: (event) => {
+                                                event.accepted = true
+                                                scopeCard.cancelRename()
+                                            }
+                                        }
 
-                                            Repeater {
-                                                model: scopeCard.modelData.channels || []
-                                                delegate: Rectangle {
-                                                    id: chDot
-                                                    required property var modelData
-                                                    width: 8
-                                                    height: 8
-                                                    radius: 4
-                                                    color: chDot.modelData.color
+                                        AppToolButton {
+                                            id: confirmRenameBtn
+                                            visible: scopeCard.isEditingName
+                                            Layout.preferredWidth: 20
+                                            Layout.preferredHeight: 20
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            ToolTip.visible: confirmRenameBtn.hovered
+                                            ToolTip.text: I18n.tr( "Save Name" )
+                                            onClicked: scopeCard.commitRename()
+                                            contentItem: Item {
+                                                implicitWidth: 14
+                                                implicitHeight: 14
+                                                AppIcon {
+                                                    anchors.centerIn: parent
+                                                    icon: "check"
+                                                    size: 13
+                                                    color: appTheme.windowText
+                                                }
+                                            }
+                                        }
+
+                                        AppToolButton {
+                                            id: cancelRenameBtn
+                                            visible: scopeCard.isEditingName
+                                            Layout.preferredWidth: 20
+                                            Layout.preferredHeight: 20
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            ToolTip.visible: cancelRenameBtn.hovered
+                                            ToolTip.text: I18n.tr( "Cancel" )
+                                            onClicked: scopeCard.cancelRename()
+                                            contentItem: Item {
+                                                implicitWidth: 14
+                                                implicitHeight: 14
+                                                AppIcon {
+                                                    anchors.centerIn: parent
+                                                    icon: "close"
+                                                    size: 13
+                                                    color: appTheme.windowText
                                                 }
                                             }
                                         }
 
                                         AppText {
+                                            visible: !scopeCard.isEditingName
                                             text: scopeCard.voltDivText
                                             font.pixelSize: App.fontMicro
                                             color: appTheme.windowText
@@ -1077,6 +1282,7 @@ Item {
 
                                         AppToolButton {
                                             id: removeScopeBtn
+                                            visible: !scopeCard.isEditingName
                                             Layout.preferredWidth: 20
                                             Layout.preferredHeight: 20
                                             padding: 0

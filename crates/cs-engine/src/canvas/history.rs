@@ -108,7 +108,6 @@ impl Canvas {
                 }
                 self.scene = scene;
                 self.prune_wire_scopes();
-                self.sync_next_wire_scope_num();
                 self.sync_running_wire_scopes();
                 self.drag = Drag::None;
                 self.hovered_resize_handle = None;

@@ -239,7 +239,6 @@ pub struct Canvas {
     /// Last rendered wire meter text per wire ID so steady values do not dirty wires.
     pub(crate) wire_meter_texts: std::collections::HashMap<String, String>,
     /// Virtual oscilloscope runtime state for the bottom-left overlay (specs live on `Scene`).
-    pub(crate) next_wire_scope_num: usize,
     pub(crate) wire_scope_traces: std::collections::HashMap<String, crate::plot::PlotBuffer>,
     pub(crate) wire_scope_view_w: f64,
     pub(crate) hovered_wire_scope_id: Option<String>,
@@ -345,7 +344,6 @@ impl Canvas {
             curr_speed: 1.0,
             wire_chevron_step: std::collections::HashMap::new(),
             wire_meter_texts: std::collections::HashMap::new(),
-            next_wire_scope_num: 1,
             wire_scope_traces: std::collections::HashMap::new(),
             wire_scope_view_w: 320.0,
             hovered_wire_scope_id: None,
@@ -864,19 +862,24 @@ impl Canvas {
         }
     }
 
-    pub(crate) fn sync_next_wire_scope_num(&mut self) {
-        let max_num = self
-            .scene
-            .wire_scopes
-            .iter()
-            .filter_map(|ws| {
-                ws.id
-                    .rsplit_once('-')
-                    .and_then(|(_, n)| n.parse::<usize>().ok())
-            })
-            .max()
-            .unwrap_or(0);
-        self.next_wire_scope_num = max_num + 1;
+    fn next_available_wire_scope_id(&self) -> String {
+        for num in 1usize.. {
+            let candidate = format!("WireScope-{num}");
+            if !self.scene.wire_scopes.iter().any(|ws| ws.id == candidate) {
+                return candidate;
+            }
+        }
+        unreachable!()
+    }
+
+    fn next_available_wire_scope_name(&self) -> String {
+        for num in 1usize.. {
+            let candidate = format!("Scope {num}");
+            if !self.scene.wire_scopes.iter().any(|ws| ws.name == candidate) {
+                return candidate;
+            }
+        }
+        unreachable!()
     }
 
     /// Create a new virtual oscilloscope display for `wire_id` and return its ID.
@@ -890,10 +893,8 @@ impl Canvas {
             return (None, Change::default());
         }
         self.push_undo();
-        let num = self.next_wire_scope_num.max(1);
-        self.next_wire_scope_num = num + 1;
-        let id = format!("WireScope-{num}");
-        let name = format!("Scope {num}");
+        let id = self.next_available_wire_scope_id();
+        let name = self.next_available_wire_scope_name();
         self.scene.wire_scopes.push(WireScope {
             id: id.clone(),
             name,
@@ -906,6 +907,33 @@ impl Canvas {
         c.plots = true;
         c.history = true;
         (Some(id), c)
+    }
+
+    /// Rename an existing virtual oscilloscope. Trims whitespace and collapses
+    /// line breaks so the name stays single-line; ignores empty or unchanged names.
+    pub fn rename_wire_scope(&mut self, scope_id: &str, new_name: &str) -> Change {
+        let cleaned = new_name.replace(['\r', '\n'], " ").trim().to_string();
+        if cleaned.is_empty() {
+            return Change::default();
+        }
+        let Some(pos) = self
+            .scene
+            .wire_scopes
+            .iter()
+            .position(|ws| ws.id == scope_id)
+        else {
+            return Change::default();
+        };
+        if self.scene.wire_scopes[pos].name == cleaned {
+            return Change::default();
+        }
+        self.push_undo();
+        self.scene.wire_scopes[pos].name = cleaned;
+        Change {
+            plots: true,
+            history: true,
+            ..Change::default()
+        }
     }
 
     fn mark_hovered_scope_wires_dirty(&mut self, scope_id: &str) -> bool {
@@ -1272,7 +1300,6 @@ impl Canvas {
     pub(crate) fn reset_wire_scope_runtime(&mut self) {
         self.hovered_wire_scope_id = None;
         self.wire_scope_traces.clear();
-        self.sync_next_wire_scope_num();
     }
 
     pub fn pin_current(&self, pin: &str) -> Option<f64> {

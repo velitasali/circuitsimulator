@@ -1348,6 +1348,13 @@ fn escape_xml_attr(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+fn unescape_xml_attr(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 pub fn write_circ1(
     item_lines: &[String],
     connectors: &[ParsedConnector],
@@ -1766,11 +1773,11 @@ fn parse_wire_scope(props: &[(String, String)], n: usize) -> Option<WireScope> {
     let idx = n + 1;
     let id = prop(props, "id")
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
+        .map(unescape_xml_attr)
         .unwrap_or_else(|| format!("WireScope-{idx}"));
     let name = prop(props, "name")
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
+        .map(unescape_xml_attr)
         .unwrap_or_else(|| format!("Scope {idx}"));
     let time_div = prop(props, "timeDiv")
         .and_then(|s| s.parse::<f64>().ok())

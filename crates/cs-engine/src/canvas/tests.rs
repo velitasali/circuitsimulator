@@ -4640,3 +4640,78 @@ fn remove_wire_from_scopes_removes_across_all_scopes_and_undoes() {
     assert_eq!(c.wire_scopes()[0].wire_ids, vec!["Wire-1", "Wire-2"]);
     assert_eq!(c.wire_scopes()[1].wire_ids, vec!["Wire-1"]);
 }
+
+#[test]
+fn wire_scope_reuses_available_index_and_supports_rename() {
+    let sim1 = r#"<circuit version="1.0.0">
+<item itemtype="FixedVolt" CircId="Fixed Voltage-1" Pos="0,0" Voltage="5 V" />
+<item itemtype="Resistor" CircId="Resistor-1" Pos="80,0" Resistance="1000 Ω" />
+<item itemtype="Ground" CircId="Ground-1" Pos="160,0" />
+<item itemtype="Connector" CircId="Wire-1" startpinid="Fixed Voltage-1-outnod" endpinid="Resistor-1-lPin" pointList="0,0,80,0" />
+<item itemtype="Connector" CircId="Wire-2" startpinid="Resistor-1-rPin" endpinid="Ground-1-Gnd" pointList="80,0,160,0" />
+</circuit>"#;
+    let mut c = Canvas::empty();
+    c.load_circ1(sim1, None).expect("valid sim1");
+
+    // Create Scope 1 and Scope 2, then delete Scope 1: next scope must reuse index 1.
+    let (s1, _) = c.add_wire_to_new_scope("Wire-1");
+    let s1 = s1.expect("scope 1");
+    let (s2, _) = c.add_wire_to_new_scope("Wire-2");
+    let s2 = s2.expect("scope 2");
+    assert_eq!(s1, "WireScope-1");
+    assert_eq!(s2, "WireScope-2");
+    assert_eq!(c.wire_scopes()[0].name, "Scope 1");
+    assert_eq!(c.wire_scopes()[1].name, "Scope 2");
+
+    c.remove_wire_scope(&s1);
+    let (s_reused, _) = c.add_wire_to_new_scope("Wire-1");
+    assert_eq!(s_reused.as_deref(), Some("WireScope-1"));
+    assert_eq!(c.wire_scopes()[1].name, "Scope 1");
+
+    // Empty / whitespace / unchanged / unknown-id renames are no-ops.
+    let noop_empty = c.rename_wire_scope("WireScope-1", "   ");
+    assert!(!noop_empty.plots && !noop_empty.history);
+    let noop_same = c.rename_wire_scope("WireScope-1", "Scope 1");
+    assert!(!noop_same.plots && !noop_same.history);
+    let noop_missing = c.rename_wire_scope("WireScope-99", "Missing");
+    assert!(!noop_missing.plots && !noop_missing.history);
+
+    // Rename WireScope-1 with whitespace/newlines and XML-special characters.
+    let ren = c.rename_wire_scope("WireScope-1", "  V_in & \"Out\"\n<5V>  ");
+    assert!(ren.plots && ren.history);
+    assert_eq!(c.wire_scopes()[1].name, "V_in & \"Out\" <5V>");
+
+    // Because "Scope 1" is now available as a name, creating a new scope gets
+    // "Scope 1" while picking the next available unique ID ("WireScope-3").
+    let (s3, _) = c.add_wire_to_new_scope("Wire-1");
+    assert_eq!(s3.as_deref(), Some("WireScope-3"));
+    assert_eq!(c.wire_scopes()[2].name, "Scope 1");
+
+    // Renaming a scope to "Scope 4" makes subsequent creations skip index 4.
+    c.rename_wire_scope("WireScope-3", "Scope 4");
+    let (s4, _) = c.add_wire_to_new_scope("Wire-1");
+    assert_eq!(s4.as_deref(), Some("WireScope-4"));
+    assert_eq!(c.wire_scopes()[3].name, "Scope 1");
+    let (s5, _) = c.add_wire_to_new_scope("Wire-1");
+    assert_eq!(s5.as_deref(), Some("WireScope-5"));
+    assert_eq!(c.wire_scopes()[4].name, "Scope 3");
+    let (s6, _) = c.add_wire_to_new_scope("Wire-1");
+    assert_eq!(s6.as_deref(), Some("WireScope-6"));
+    assert_eq!(c.wire_scopes()[5].name, "Scope 5");
+
+    // Save & reload preserves custom names including XML-special characters.
+    let saved = c.to_circ1();
+    let mut restored = Canvas::empty();
+    restored
+        .load_circ1(&saved, None)
+        .expect("reload renamed scopes");
+    assert_eq!(restored.wire_scopes()[1].name, "V_in & \"Out\" <5V>");
+
+    // Undo restores the pre-rename state cleanly.
+    c.rename_wire_scope("WireScope-1", "Clock");
+    assert_eq!(c.wire_scopes()[1].name, "Clock");
+    c.undo();
+    assert_eq!(c.wire_scopes()[1].name, "V_in & \"Out\" <5V>");
+    c.redo();
+    assert_eq!(c.wire_scopes()[1].name, "Clock");
+}

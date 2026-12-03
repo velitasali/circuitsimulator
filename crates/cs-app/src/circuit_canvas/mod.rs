@@ -3295,6 +3295,12 @@ impl CircuitCanvas {
     }
 
     #[qslot]
+    fn rename_wire_scope(&mut self, scope_id: String, name: String) {
+        let c = self.inner.rename_wire_scope(&scope_id, &name);
+        self.apply(c);
+    }
+
+    #[qslot]
     fn paint_la_screen(&mut self, w: f64, h: f64, dpr: f64) {
         self.inner.set_la_view(w, h);
         la_screen::render(&self.inner, w, h, dpr);

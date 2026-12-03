@@ -658,7 +658,9 @@ impl Circuit {
                 }
             }
         }
-        self.matrix.analyze(&connections);
+        let ref_priority = self.floating_ref_priorities();
+        self.matrix
+            .analyze_with_ref_priority(&connections, &ref_priority);
         self.pin_caches = self
             .components
             .iter()
@@ -803,6 +805,129 @@ impl Circuit {
             }
         }
         self.rebuild_links();
+    }
+
+    /// Priority score for choosing the 0 V reference node of any floating
+    /// island (one with no `Ground` or ground-referenced component).
+    ///
+    /// Higher values are placed later in each matrix group so the LU zero
+    /// pivot lands on an intuitive negative/return terminal rather than an
+    /// arbitrary DFS node. Grounded islands are full-rank and unaffected.
+    fn floating_ref_priorities(&self) -> Vec<u8> {
+        const PRIO_TRANSFORMER_RETURN: u8 = 1;
+        const PRIO_VOLTMETER_NEG: u8 = 2;
+        const PRIO_EL_CAP_NEG: u8 = 3;
+        const PRIO_CHARGED_CAP_NEG: u8 = 4;
+        const PRIO_TRANSFORMER_CT: u8 = 5;
+        const PRIO_FLOATING_SOURCE_NEG: u8 = 6;
+        const PRIO_BATTERY_MID_NEG: u8 = 7;
+        const PRIO_BATTERY_NEG: u8 = 8;
+        const PRIO_VOLT_REG_REF: u8 = 9;
+        const PRIO_INSTRUMENT_GND: u8 = 10;
+
+        let n = self.nodes.len();
+        let mut priorities = vec![0u8; n];
+        if n == 0 {
+            return priorities;
+        }
+
+        // Track battery positive nodes so series-stacked batteries anchor 0 V
+        // at the bottom of the stack rather than an intermediate junction.
+        let mut battery_pos = vec![false; n];
+        for c in &self.components {
+            if matches!(c.kind, Kind::Battery { .. }) {
+                if let Some(&idx) = self.pin_net.get(&c.left_pin()) {
+                    battery_pos[idx] = true;
+                }
+            }
+        }
+
+        let raise = |priorities: &mut [u8], pin: &str, prio: u8| {
+            if let Some(&idx) = self.pin_net.get(pin) {
+                priorities[idx] = priorities[idx].max(prio);
+            }
+        };
+
+        for c in &self.components {
+            match &c.kind {
+                Kind::Oscope {
+                    connect_gnd: false, ..
+                }
+                | Kind::LAnalizer {
+                    connect_gnd: false, ..
+                } => {
+                    raise(&mut priorities, &c.plot_gnd_pin(), PRIO_INSTRUMENT_GND);
+                }
+                Kind::VoltReg { .. } => {
+                    raise(&mut priorities, &c.voltreg_ref_pin(), PRIO_VOLT_REG_REF);
+                }
+                Kind::Battery { .. } => {
+                    if let Some(&idx) = self.pin_net.get(&c.right_pin()) {
+                        let prio = if battery_pos[idx] {
+                            PRIO_BATTERY_MID_NEG
+                        } else {
+                            PRIO_BATTERY_NEG
+                        };
+                        priorities[idx] = priorities[idx].max(prio);
+                    }
+                }
+                Kind::WaveGen {
+                    bipolar: true,
+                    floating: true,
+                    ..
+                } => {
+                    raise(
+                        &mut priorities,
+                        &format!("{}-gndnod", c.id),
+                        PRIO_FLOATING_SOURCE_NEG,
+                    );
+                }
+                Kind::Csource { .. } => {
+                    raise(
+                        &mut priorities,
+                        &format!("{}-s2Pin", c.id),
+                        PRIO_FLOATING_SOURCE_NEG,
+                    );
+                }
+                Kind::Transformer { state } => {
+                    if state.center_tap {
+                        raise(
+                            &mut priorities,
+                            &c.transformer_ct_pin(),
+                            PRIO_TRANSFORMER_CT,
+                        );
+                    }
+                    raise(
+                        &mut priorities,
+                        &c.transformer_s2_pin(),
+                        PRIO_TRANSFORMER_RETURN,
+                    );
+                    if state.aux_secondary {
+                        raise(
+                            &mut priorities,
+                            &c.transformer_a2_pin(),
+                            PRIO_TRANSFORMER_RETURN,
+                        );
+                    }
+                }
+                Kind::ElCapacitor { volt, .. } => {
+                    let prio = if *volt != 0.0 {
+                        PRIO_CHARGED_CAP_NEG
+                    } else {
+                        PRIO_EL_CAP_NEG
+                    };
+                    raise(&mut priorities, &c.right_pin(), prio);
+                }
+                Kind::Capacitor { volt, .. } | Kind::VarCapacitor { volt, .. } if *volt != 0.0 => {
+                    raise(&mut priorities, &c.right_pin(), PRIO_CHARGED_CAP_NEG);
+                }
+                Kind::Voltmeter { .. } => {
+                    raise(&mut priorities, &c.right_pin(), PRIO_VOLTMETER_NEG);
+                }
+                _ => {}
+            }
+        }
+        priorities
     }
 
     pub(crate) fn group_volts(&self) -> Vec<(Vec<String>, f64)> {

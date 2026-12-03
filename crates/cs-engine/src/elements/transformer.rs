@@ -536,7 +536,8 @@ impl TransformerState {
                 nodes[n].add_admit(None, TRANSFORMER_BLEED_ADMIT);
             }
         }
-        if let Some(n) = s2 {
+        let sec_ref = if self.center_tap { ct.or(s2) } else { s2 };
+        if let Some(n) = sec_ref {
             if n < nodes.len() {
                 nodes[n].add_admit(None, TRANSFORMER_BLEED_ADMIT);
             }

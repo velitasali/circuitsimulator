@@ -48,6 +48,18 @@ impl CircMatrix {
     /// Split the node graph into islands. `connections[i]` is the list of
     /// other node indices that share a component with `i`.
     pub fn analyze(&mut self, connections: &[Vec<usize>]) {
+        self.analyze_with_ref_priority(connections, &[]);
+    }
+
+    /// Split the node graph into islands and order each group so nodes with a
+    /// higher `ref_priority` appear later.
+    ///
+    /// When a group (or floating sub-island inside it) has no path to implicit
+    /// ground, `lu_group` hits a zero pivot on the last node of that floating
+    /// island and holds it at 0 V. Placing preferred reference nodes (such as a
+    /// battery's negative terminal) last makes floating circuits settle on an
+    /// intuitive 0 V reference without changing any grounded island.
+    pub fn analyze_with_ref_priority(&mut self, connections: &[Vec<usize>], ref_priority: &[u8]) {
         debug_assert_eq!(connections.len(), self.n);
         self.groups.clear();
         self.singles.clear();
@@ -79,6 +91,9 @@ impl CircMatrix {
             if group.len() == 1 {
                 self.singles.push(group[0]);
             } else {
+                if !ref_priority.is_empty() {
+                    group.sort_by_key(|&node| ref_priority.get(node).copied().unwrap_or(0));
+                }
                 self.groups.push(Group { nodes: group });
             }
         }
@@ -557,5 +572,28 @@ mod tests {
             "Vled mismatch: got {}, expected {expected_vled}",
             v[2] - v[1]
         );
+    }
+
+    #[test]
+    fn analyze_with_ref_priority_pins_highest_priority_floating_node() {
+        // 1 A through two series 1 Ω resistors, no ground.
+        // Without priorities node 2 lands last (0 V); giving node 0 priority
+        // puts it last so node 0 is held at 0 V instead.
+        let mut m = CircMatrix::new(3);
+        m.analyze_with_ref_priority(&[vec![1], vec![0, 2], vec![1]], &[5, 0, 0]);
+        m.stamp_diagonal(0, 1.0);
+        m.stamp_matrix(0, 1, -1.0);
+        m.stamp_coef(0, 1.0);
+        m.stamp_diagonal(1, 2.0);
+        m.stamp_matrix(1, 0, -1.0);
+        m.stamp_matrix(1, 2, -1.0);
+        m.stamp_diagonal(2, 1.0);
+        m.stamp_matrix(2, 1, -1.0);
+        m.stamp_coef(2, -1.0);
+        let mut v = vec![0.0; 3];
+        assert!(m.solve(&mut v));
+        approx(v[0], 0.0);
+        approx(v[1], -1.0);
+        approx(v[2], -2.0);
     }
 }

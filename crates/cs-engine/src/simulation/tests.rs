@@ -5072,3 +5072,179 @@ fn phase6_scope_falling_edge_filter_la_hysteresis_and_subcircuit_pin_dir() {
         "package pin direction must reflect updated inner pinMode"
     );
 }
+
+#[test]
+fn floating_battery_voltage_divider_anchors_negative_terminal() {
+    // Reproduces a floating 10 V battery driving a 2-resistor and 4-resistor
+    // voltage divider with no Ground component: 0 V should anchor to the
+    // battery's negative terminal (rPin) instead of an arbitrary DFS node.
+    let mut c = Circuit::new();
+    c.add_resistor("Resistor-1", 10_000.0)
+        .add_resistor("Resistor-2", 10_000.0)
+        .add_resistor("Resistor-3", 10_000.0)
+        .add_resistor("Resistor-4", 10_000.0)
+        .add_resistor("Resistor-5", 10_000.0)
+        .add_resistor("Resistor-6", 10_000.0)
+        .add_battery("Battery-1", 10.0, 1e-3)
+        .add_node("Node-5")
+        .add_node("Node-6")
+        .connect("Resistor-4-lPin", "Resistor-1-rPin")
+        .connect("Resistor-3-lPin", "Resistor-2-rPin")
+        .connect("Resistor-5-lPin", "Resistor-3-rPin")
+        .connect("Resistor-6-lPin", "Resistor-5-rPin")
+        .connect("Resistor-1-lPin", "Node-5-0")
+        .connect("Resistor-4-rPin", "Node-6-0")
+        .connect("Battery-1-lPin", "Node-5-1")
+        .connect("Node-5-2", "Resistor-2-lPin")
+        .connect("Battery-1-rPin", "Node-6-1")
+        .connect("Node-6-2", "Resistor-6-rPin");
+    c.solve().unwrap();
+
+    let v = |pin: &str| c.pin_voltage(pin).unwrap();
+    assert!((v("Battery-1-rPin") - 0.0).abs() < 1e-6);
+    assert!((v("Battery-1-lPin") - 10.0).abs() < 1e-4);
+    assert!((v("Resistor-1-rPin") - 5.0).abs() < 1e-4);
+    assert!((v("Resistor-2-rPin") - 7.5).abs() < 1e-4);
+    assert!((v("Resistor-3-rPin") - 5.0).abs() < 1e-4);
+    assert!((v("Resistor-5-rPin") - 2.5).abs() < 1e-4);
+}
+
+#[test]
+fn floating_series_batteries_anchor_bottom_negative_terminal() {
+    let mut c = Circuit::new();
+    c.add_battery("B1", 6.0, 1e-3)
+        .add_battery("B2", 4.0, 1e-3)
+        .add_resistor("R1", 1_000.0)
+        .connect("B1-rPin", "B2-lPin")
+        .connect("B1-lPin", "R1-lPin")
+        .connect("B2-rPin", "R1-rPin");
+    c.solve().unwrap();
+
+    let v = |pin: &str| c.pin_voltage(pin).unwrap();
+    assert!((v("B2-rPin") - 0.0).abs() < 1e-6);
+    assert!((v("B2-lPin") - 4.0).abs() < 1e-3);
+    assert!((v("B1-lPin") - 10.0).abs() < 1e-3);
+}
+
+#[test]
+fn floating_reference_priority_respects_explicit_ground_and_instrument_gnd() {
+    // 1. Explicit Ground on battery '+' must never be overridden.
+    let mut c_gnd = Circuit::new();
+    c_gnd
+        .add_battery("B1", 10.0, 1e-3)
+        .add_resistor("R1", 1_000.0)
+        .add_ground("G1")
+        .connect("B1-lPin", "G1-Gnd")
+        .connect("B1-lPin", "R1-lPin")
+        .connect("B1-rPin", "R1-rPin");
+    c_gnd.solve().unwrap();
+    assert!((c_gnd.pin_voltage("B1-lPin").unwrap() - 0.0).abs() < 1e-6);
+    assert!((c_gnd.pin_voltage("B1-rPin").unwrap() - (-10.0)).abs() < 1e-3);
+
+    // 2. Floating Oscope ground clip on the divider midpoint takes priority over battery '-'.
+    let mut c_scope = Circuit::new();
+    c_scope
+        .add_battery("B1", 10.0, 1e-3)
+        .add_resistor("R1", 1_000.0)
+        .add_resistor("R2", 1_000.0)
+        .add_oscope_with("OS1", false)
+        .connect("B1-lPin", "R1-lPin")
+        .connect("R1-rPin", "R2-lPin")
+        .connect("R2-rPin", "B1-rPin")
+        .connect("R1-rPin", "OS1-PinG")
+        .connect("B1-lPin", "OS1-Pin0");
+    c_scope.solve().unwrap();
+    assert!((c_scope.pin_voltage("R1-rPin").unwrap() - 0.0).abs() < 1e-6);
+    assert!((c_scope.pin_voltage("B1-lPin").unwrap() - 5.0).abs() < 1e-3);
+    assert!((c_scope.pin_voltage("B1-rPin").unwrap() - (-5.0)).abs() < 1e-3);
+
+    // 3. Battery '-' takes priority over a Voltmeter '-' probing an upper resistor.
+    let mut c_vm = Circuit::new();
+    c_vm.add_battery("B1", 10.0, 1e-3)
+        .add_resistor("R1", 1_000.0)
+        .add_resistor("R2", 1_000.0)
+        .add_voltmeter("VM1", false)
+        .connect("B1-lPin", "R1-lPin")
+        .connect("R1-rPin", "R2-lPin")
+        .connect("R2-rPin", "B1-rPin")
+        .connect("R1-lPin", "VM1-lPin")
+        .connect("R1-rPin", "VM1-rPin");
+    c_vm.solve().unwrap();
+    assert!((c_vm.pin_voltage("B1-rPin").unwrap() - 0.0).abs() < 1e-6);
+    assert!((c_vm.pin_voltage("R1-rPin").unwrap() - 5.0).abs() < 1e-3);
+    assert!((c_vm.pin_voltage("B1-lPin").unwrap() - 10.0).abs() < 1e-3);
+}
+
+#[test]
+fn floating_center_tapped_transformer_anchors_center_tap() {
+    let mut c = Circuit::new();
+    c.add_fixed_volt("V1", 10.0)
+        .add_ground("G1")
+        .add_center_tapped_transformer("T1", 10e-3, 10e-3, 0.99, 1.0, 1.0)
+        .add_resistor("RL1", 1_000.0)
+        .add_resistor("RL2", 1_000.0)
+        .connect("V1-outnod", "T1-p1")
+        .connect("G1-Gnd", "T1-p2")
+        .connect("T1-s1", "RL1-lPin")
+        .connect("RL1-rPin", "T1-ct")
+        .connect("T1-ct", "RL2-lPin")
+        .connect("RL2-rPin", "T1-s2");
+    c.step().unwrap();
+
+    let v_ct = c.pin_voltage("T1-ct").unwrap();
+    let v_s1 = c.pin_voltage("T1-s1").unwrap();
+    let v_s2 = c.pin_voltage("T1-s2").unwrap();
+    assert!(
+        v_ct.abs() < 1e-3,
+        "center tap should anchor near 0 V, got {v_ct}"
+    );
+    assert!(v_s1.abs() > 1.0, "secondary should be driven, got {v_s1}");
+    assert!(
+        (v_s1 + v_s2).abs() < 1e-3,
+        "secondary rails should be symmetric around CT: s1={v_s1}, s2={v_s2}"
+    );
+}
+
+#[test]
+fn floating_charged_capacitor_anchors_negative_plate() {
+    // Positive InitVolt: rPin anchors at 0 V, lPin starts near +5 V.
+    let mut c_pos = Circuit::new();
+    c_pos.dt = 1e-6;
+    c_pos
+        .add_resistor("R1", 10_000.0)
+        .add_resistor("R2", 10_000.0)
+        .add_capacitor("C1", 100e-6);
+    for comp in c_pos.components_mut() {
+        if let Kind::Capacitor { volt, .. } = &mut comp.kind {
+            *volt = 5.0;
+        }
+    }
+    c_pos
+        .connect("C1-lPin", "R1-lPin")
+        .connect("R1-rPin", "R2-lPin")
+        .connect("R2-rPin", "C1-rPin");
+    c_pos.solve().unwrap();
+
+    assert!(c_pos.pin_voltage("C1-rPin").unwrap().abs() < 1e-6);
+    assert!((c_pos.pin_voltage("C1-lPin").unwrap() - 5.0).abs() < 1e-2);
+    assert!((c_pos.pin_voltage("R1-rPin").unwrap() - 2.5).abs() < 1e-2);
+
+    // Negative InitVolt: rPin still anchors at 0 V so lPin reflects -5 V.
+    let mut c_neg = Circuit::new();
+    c_neg.dt = 1e-6;
+    c_neg
+        .add_resistor("R1", 10_000.0)
+        .add_capacitor("C1", 100e-6);
+    for comp in c_neg.components_mut() {
+        if let Kind::Capacitor { volt, .. } = &mut comp.kind {
+            *volt = -5.0;
+        }
+    }
+    c_neg
+        .connect("C1-lPin", "R1-lPin")
+        .connect("R1-rPin", "C1-rPin");
+    c_neg.solve().unwrap();
+
+    assert!(c_neg.pin_voltage("C1-rPin").unwrap().abs() < 1e-6);
+    assert!((c_neg.pin_voltage("C1-lPin").unwrap() - (-5.0)).abs() < 1e-2);
+}

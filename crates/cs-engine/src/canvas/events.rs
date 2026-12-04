@@ -179,13 +179,17 @@ impl Canvas {
 
     /// Select and drag the part under the cursor. Used for the body and for a
     /// pin stem that is not starting a new wire.
-    fn begin_item_press(&mut self, idx: usize, scene: Point, shift: bool) -> Change {
+    fn begin_item_press(&mut self, idx: usize, scene: Point, shift: bool, on_body: bool) -> Change {
         let mut c = Change::default();
         let local = self.scene.items()[idx].map_scene(scene);
         let uid = self.scene.items()[idx].id.clone();
+        if on_body && !shift && self.scene.items()[idx].kind.hit_interactive(local) {
+            self.last_click_interacted = true;
+        }
         if !matches!(self.scene.items()[idx].kind, Part::Push(_))
             && self.scene.items_mut()[idx].kind.interact_press(local)
         {
+            self.last_click_interacted = true;
             self.dirty_item_now(&uid);
             self.drag = Drag::Interact { index: idx };
             self.merge_sim_raster(&mut c, &uid);
@@ -193,6 +197,7 @@ impl Canvas {
         }
         if let Part::Push(_) = &self.scene.items()[idx].kind {
             if !shift {
+                self.last_click_interacted = true;
                 self.set_push_down(&uid, true);
                 self.pressed_push_id = Some(uid.clone());
                 self.merge_sim_raster(&mut c, &uid);
@@ -222,6 +227,7 @@ impl Canvas {
         self.last_item = item;
         self.last_scene = scene;
         self.cursor_moved = true;
+        self.last_click_interacted = false;
         let target = self.scene.hit_top(scene);
         let shift = mods & MOD_SHIFT != 0;
         let ctrl = mods & MOD_CTRL != 0;
@@ -512,10 +518,13 @@ impl Canvas {
                     c.merge(self.update_hover(scene, mods));
                     return c;
                 }
-                return self.begin_item_press(index, scene, shift);
+                return self.begin_item_press(index, scene, shift, false);
             }
-            Some(HitTarget::Pin { index, .. } | HitTarget::Body { index }) => {
-                return self.begin_item_press(index, scene, shift);
+            Some(HitTarget::Pin { index, .. }) => {
+                return self.begin_item_press(index, scene, shift, false);
+            }
+            Some(HitTarget::Body { index }) => {
+                return self.begin_item_press(index, scene, shift, true);
             }
             Some(HitTarget::Label { index, is_val }) => {
                 let item = &self.scene.items()[index];
@@ -817,6 +826,7 @@ impl Canvas {
                 c.merge(self.update_hover(self.last_scene, mods));
             }
             Drag::Interact { index } => {
+                self.last_click_interacted = true;
                 if let Some(item) = self.scene.items_mut().get_mut(index) {
                     let local = item.map_scene(self.last_scene);
                     let uid = item.id.clone();
@@ -836,6 +846,7 @@ impl Canvas {
                 press_pos,
             } => {
                 if let Some(uid) = self.pressed_push_id.take() {
+                    self.last_click_interacted = true;
                     self.set_push_down(&uid, false);
                     self.merge_sim_raster(&mut c, &uid);
                 }
@@ -856,6 +867,7 @@ impl Canvas {
                 }
                 if last_scene == origin {
                     if let Some(id) = self.toggle_switch_at(index, press_pos) {
+                        self.last_click_interacted = true;
                         let ui_only =
                             self.scene
                                 .item_by_id(&id)
@@ -1378,11 +1390,14 @@ impl Canvas {
             return Change::default();
         }
         let idx = match self.scene.hit_top(scene) {
-            Some(
-                HitTarget::Body { index }
-                | HitTarget::Label { index, .. }
-                | HitTarget::Pin { index, .. },
-            ) => Some(index),
+            Some(HitTarget::Body { index }) => {
+                let it = &self.scene.items()[index];
+                if it.kind.hit_interactive(it.map_scene(scene)) {
+                    return Change::default();
+                }
+                Some(index)
+            }
+            Some(HitTarget::Label { index, .. } | HitTarget::Pin { index, .. }) => Some(index),
             _ => None,
         };
         if let Some(idx) = idx {
@@ -1499,7 +1514,14 @@ impl Canvas {
                     }
                 }
                 Some(HitTarget::Label { .. }) => CursorKind::OpenHand,
-                Some(HitTarget::Body { .. }) => CursorKind::Arrow,
+                Some(HitTarget::Body { index }) => {
+                    let it = &self.scene.items()[index];
+                    if it.kind.hit_interactive(it.map_scene(scene)) {
+                        CursorKind::PointingHand
+                    } else {
+                        CursorKind::Arrow
+                    }
+                }
                 Some(HitTarget::Pin { pin, .. }) => {
                     if !pin.unused && !self.scene.pin_connected(&pin.id) {
                         CursorKind::Cross

@@ -228,6 +228,9 @@ pub struct Canvas {
     pub(crate) overload_log: Vec<crate::overload::OverloadLogEntry>,
     pub(crate) overload_escalated: bool,
     pub(crate) pressed_push_id: Option<String>,
+    /// True when the most recent mouse press/release actuated an interactive
+    /// component control (switch, push button, keypad key, knob, etc.).
+    pub(crate) last_click_interacted: bool,
     pub(crate) held_shortcut_keys: Vec<(i32, char)>,
     pub(crate) dirty: dirty::DirtySet,
     /// Last quantized analog glow (LED / lamp / RGB) so intensity noise
@@ -341,6 +344,7 @@ impl Canvas {
             overload_log: Vec::new(),
             overload_escalated: false,
             pressed_push_id: None,
+            last_click_interacted: false,
             held_shortcut_keys: Vec::new(),
             dirty: dirty::DirtySet::default(),
             analog_visual: std::collections::HashMap::new(),

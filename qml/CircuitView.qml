@@ -111,6 +111,7 @@ Item {
             CircuitCanvas.mousePress(ev.button, ev.x, ev.y, ev.modifiers)
             const keepPropsFloating = ev.button === Qt.LeftButton
                 && !wasLinking
+                && !CircuitCanvas.lastClickInteracted()
                 && CircuitCanvas.selectedSingleItemUid.length > 0
                 && CircuitPanel.overlayRects
                 && CircuitPanel.overlayRects.floatingPanel === "properties"
@@ -147,8 +148,8 @@ Item {
         onCanceled: CircuitCanvas.mouseCancel()
         onExited: CircuitCanvas.mouseCancel()
         onDoubleClicked: (ev) => {
-            CircuitPanel.hideProperties()
-            CircuitCanvas.mouseDoubleClick(ev.button, ev.x, ev.y, ev.modifiers)
+            if (CircuitCanvas.mouseDoubleClick(ev.button, ev.x, ev.y, ev.modifiers))
+                CircuitPanel.hideProperties()
         }
     }
 

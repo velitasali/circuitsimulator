@@ -182,8 +182,12 @@ impl Component for SerialPort {
         Rect::new(-32.0, -16.0, 160.0, 32.0)
     }
 
+    fn hit_interactive(&self, local: Point) -> bool {
+        local.x >= -8.0 && local.x <= 36.0 && local.y >= -10.0 && local.y <= 10.0
+    }
+
     fn interact_toggle(&mut self, local: Point) -> bool {
-        let btn_hit = local.x >= -8.0 && local.x <= 36.0 && local.y >= -10.0 && local.y <= 10.0;
+        let btn_hit = self.hit_interactive(local);
         let prog_hit = local.x.abs() < 1e-6 && local.y.abs() < 1e-6;
         btn_hit || prog_hit
     }

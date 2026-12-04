@@ -3,7 +3,7 @@
 use super::component::stamp_conductance_between;
 use super::props::{PropDef, PropError, PropValue, expect_bool, expect_int};
 use super::{CompPin, Component, ComponentChange, Stampable};
-use crate::canvas::Rect;
+use crate::canvas::{Point, Rect};
 use crate::elements::{Kind, SWITCH_CLOSED_ADMIT};
 use crate::matrix::CircMatrix;
 
@@ -84,6 +84,14 @@ impl SwitchDip {
         } else {
             (1u32 << self.size) - 1
         }
+    }
+
+    fn switch_index_at(&self, local: Point) -> Option<usize> {
+        if local.x < -6.0 || local.x > 14.0 {
+            return None;
+        }
+        let idx = ((local.y - (-28.0)) / 8.0).floor() as isize;
+        (idx >= 0 && (idx as usize) < self.size).then_some(idx as usize)
     }
 
     fn clamp_state(&mut self) {
@@ -218,13 +226,11 @@ impl Component for SwitchDip {
         let h = 8.0 * (self.size as f64).max(1.0);
         Rect::new(-3.0, -28.0, 14.0, h)
     }
-    fn interact_toggle(&mut self, local: crate::canvas::Point) -> bool {
-        if local.x < -6.0 || local.x > 14.0 {
-            return false;
-        }
-        let idx = ((local.y - (-28.0)) / 8.0).floor() as isize;
-        if idx >= 0 && (idx as usize) < self.size {
-            let bit = idx as usize;
+    fn hit_interactive(&self, local: Point) -> bool {
+        self.switch_index_at(local).is_some()
+    }
+    fn interact_toggle(&mut self, local: Point) -> bool {
+        if let Some(bit) = self.switch_index_at(local) {
             if self.exclusive {
                 self.state = 1 << bit;
             } else {

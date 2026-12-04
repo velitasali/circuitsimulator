@@ -3,7 +3,7 @@
 use super::component::{self, stamp_conductance_between};
 use super::props::{PropDef, PropError, PropValue, expect_bool, expect_int, expect_string};
 use super::{CompPin, Component, ComponentChange, Stampable};
-use crate::canvas::Rect;
+use crate::canvas::{Point, Rect};
 use crate::elements::{Kind, SWITCH_CLOSED_ADMIT};
 use crate::matrix::CircMatrix;
 
@@ -207,7 +207,10 @@ impl Component for Switch {
         let h = 16.0 * p;
         Rect::new(-12.0, 8.0 - h, 24.0, h)
     }
-    fn interact_toggle(&mut self, _local: crate::canvas::Point) -> bool {
+    fn hit_interactive(&self, local: Point) -> bool {
+        self.body().contains_point(local)
+    }
+    fn interact_toggle(&mut self, _local: Point) -> bool {
         self.checked = !self.checked;
         true
     }

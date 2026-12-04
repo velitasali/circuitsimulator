@@ -4180,11 +4180,13 @@ impl CircuitCanvas {
     }
 
     #[qslot]
-    fn mouse_double_click(&mut self, button: i32, x: f64, y: f64, mods: i32) {
+    fn mouse_double_click(&mut self, button: i32, x: f64, y: f64, mods: i32) -> bool {
         let c = self
             .inner
             .mouse_double_click(button as u32, x, y, mods as u32);
+        let opened = c.open_props || c.open_scope || c.open_la;
         self.apply(c);
+        opened
     }
 
     #[qslot]
@@ -4263,6 +4265,11 @@ impl CircuitCanvas {
     #[qslot]
     fn can_auto_open_properties(&self) -> bool {
         self.inner.can_auto_open_properties()
+    }
+
+    #[qslot]
+    fn last_click_interacted(&self) -> bool {
+        self.inner.last_click_interacted()
     }
 
     #[qslot]

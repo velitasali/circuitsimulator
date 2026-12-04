@@ -120,6 +120,17 @@ impl Component for KY023 {
         Rect::new(-20.0, -28.0, 40.0, 56.0)
     }
 
+    fn hit_interactive(&self, local: Point) -> bool {
+        let btn_rect = Rect::new(8.0, 15.0, 10.0, 10.0);
+        if btn_rect.contains_point(local) {
+            return true;
+        }
+        let d = Point::new(local.x, local.y - (-8.0));
+        let stick_pos = Point::new(self.stick_x, -8.0 + self.stick_y);
+        let dist_to_stick = (local.x - stick_pos.x).hypot(local.y - stick_pos.y);
+        dist_to_stick <= 10.0 || d.x.hypot(d.y) <= 17.0
+    }
+
     fn interact_press(&mut self, local: Point) -> bool {
         let btn_rect = Rect::new(8.0, 15.0, 10.0, 10.0);
         if btn_rect.contains_point(local) {

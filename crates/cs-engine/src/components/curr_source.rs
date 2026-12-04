@@ -6,8 +6,8 @@ use super::prop_links;
 use super::props::{PropDef, PropError, PropUpdate, PropValue, expect_bool, expect_float};
 use super::{CompPin, Component, ComponentChange, Dialed, Stampable};
 use crate::canvas::PinDirection;
-use crate::canvas::Rect;
 use crate::canvas::draw::{Draw, PaintCtx};
+use crate::canvas::{Point, Rect};
 use crate::elements::Kind;
 use crate::matrix::CircMatrix;
 
@@ -182,8 +182,11 @@ impl Component for CurrSource {
     fn body(&self) -> Rect {
         Rect::new(-20.0, -28.0, 40.0, 56.0)
     }
-    fn interact_toggle(&mut self, local: crate::canvas::Point) -> bool {
-        let btn_hit = local.x >= -18.0 && local.x <= 18.0 && local.y >= 8.0 && local.y <= 26.0;
+    fn hit_interactive(&self, local: Point) -> bool {
+        local.x >= -18.0 && local.x <= 18.0 && local.y >= 8.0 && local.y <= 26.0
+    }
+    fn interact_toggle(&mut self, local: Point) -> bool {
+        let btn_hit = self.hit_interactive(local);
         let prog_hit = local.x.abs() < 1e-6 && local.y.abs() < 1e-6;
         if btn_hit || prog_hit {
             self.running = !self.running;

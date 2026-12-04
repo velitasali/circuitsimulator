@@ -4,8 +4,8 @@ use super::drawable::{Drawable, paint_dial};
 use super::prop_links;
 use super::props::{PropDef, PropError, PropUpdate, PropValue, expect_bool, expect_float};
 use super::{CompPin, Component, ComponentChange, Dialed, Stampable};
-use crate::canvas::Rect;
 use crate::canvas::draw::{Draw, PaintCtx};
+use crate::canvas::{Point, Rect};
 use crate::elements::Kind;
 use crate::matrix::CircMatrix;
 
@@ -210,7 +210,11 @@ impl Component for Dial {
         }
     }
 
-    fn interact_toggle(&mut self, _local: crate::canvas::Point) -> bool {
+    fn hit_interactive(&self, local: Point) -> bool {
+        self.body().contains_point(local)
+    }
+
+    fn interact_toggle(&mut self, _local: Point) -> bool {
         let mut v = self.value + self.step;
         if v > self.max_val {
             v = self.min_val;

@@ -3,7 +3,7 @@
 use super::component::{DialState, clamp_positive, resistor_g, stamp_conductance_between};
 use super::props::{PropDef, PropError, PropUpdate, PropValue, expect_float};
 use super::{CompPin, Component, ComponentChange, Dialed, Stampable};
-use crate::canvas::Rect;
+use crate::canvas::{Point, Rect};
 use crate::elements::Kind;
 use crate::matrix::CircMatrix;
 
@@ -190,9 +190,11 @@ impl Component for Potentiometer {
     fn body(&self) -> Rect {
         Rect::new(-14.0, -33.0, 28.0, 45.0)
     }
-    fn interact_toggle(&mut self, local: crate::canvas::Point) -> bool {
-        let knob_hit = local.x.hypot(local.y - (-19.0)) <= 14.0;
-        if knob_hit {
+    fn hit_interactive(&self, local: Point) -> bool {
+        local.x.hypot(local.y - (-19.0)) <= 14.0
+    }
+    fn interact_toggle(&mut self, local: Point) -> bool {
+        if self.hit_interactive(local) {
             let step = if self.dial.step > 0.0 {
                 self.dial.step / 100.0
             } else {

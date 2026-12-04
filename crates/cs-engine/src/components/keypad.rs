@@ -94,6 +94,21 @@ impl KeyPad {
         ComponentChange::live("")
     }
 
+    fn key_at(&self, local: Point) -> Option<(usize, usize)> {
+        let r = self.rows.max(1);
+        let c = self.cols.max(1);
+        for row in 0..r {
+            for col in 0..c {
+                let bx = -6.0 + (col as f64) * 16.0;
+                let by = 2.0 + (row as f64) * 16.0;
+                if local.x >= bx && local.x <= bx + 12.0 && local.y >= by && local.y <= by + 12.0 {
+                    return Some((row, col));
+                }
+            }
+        }
+        None
+    }
+
     pub fn key_labels_str(&self) -> &str {
         if !self.key.is_empty() {
             self.key.as_str()
@@ -275,20 +290,16 @@ impl Component for KeyPad {
             (self.rows as f64).max(1.0) * 16.0 + 8.0,
         )
     }
+    fn hit_interactive(&self, local: Point) -> bool {
+        self.key_at(local).is_some()
+    }
     fn interact_press(&mut self, local: Point) -> bool {
-        let r = self.rows.max(1);
-        let c = self.cols.max(1);
-        for row in 0..r {
-            for col in 0..c {
-                let bx = -6.0 + (col as f64) * 16.0;
-                let by = 2.0 + (row as f64) * 16.0;
-                if local.x >= bx && local.x <= bx + 12.0 && local.y >= by && local.y <= by + 12.0 {
-                    self.pressed = Some((row, col));
-                    return true;
-                }
-            }
+        if let Some(key) = self.key_at(local) {
+            self.pressed = Some(key);
+            true
+        } else {
+            false
         }
-        false
     }
     fn interact_release(&mut self, _local: Point) -> bool {
         if self.pressed.is_some() {

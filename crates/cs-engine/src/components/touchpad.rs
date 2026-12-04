@@ -311,6 +311,12 @@ impl Component for TouchPad {
         true
     }
 
+    fn hit_interactive(&self, local: Point) -> bool {
+        let w = self.width as f64;
+        let h = self.height as f64;
+        Rect::new(-w / 2.0, -h, w, h).contains_point(local)
+    }
+
     fn interact_press(&mut self, local: Point) -> bool {
         let w = self.width as f64;
         let h = self.height as f64;

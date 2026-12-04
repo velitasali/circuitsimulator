@@ -641,6 +641,28 @@ impl Component for Subcircuit {
         r
     }
 
+    fn hit_interactive(&self, local: Point) -> bool {
+        if self.logic_symbol || self.board_children.is_empty() {
+            return false;
+        }
+        for idx in (0..self.board_children.len()).rev() {
+            let Some(child_local) = self.board_child_local(idx, local) else {
+                continue;
+            };
+            if !self.board_children[idx]
+                .part
+                .body()
+                .contains_point(child_local)
+            {
+                continue;
+            }
+            if self.board_children[idx].part.hit_interactive(child_local) {
+                return true;
+            }
+        }
+        false
+    }
+
     fn interact_press(&mut self, local: Point) -> bool {
         if self.logic_symbol || self.board_children.is_empty() {
             return false;

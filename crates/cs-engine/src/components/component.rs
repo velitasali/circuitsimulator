@@ -426,6 +426,15 @@ pub trait Component: Sized + 'static {
         }]
     }
 
+    /// Whether `local` lies on a direct-manipulation control of this component
+    /// (e.g. switch lever, push button, keypad key, knob, or source power button).
+    ///
+    /// Used to suppress automatic property-panel / double-click property opening
+    /// and to show a pointing-hand cursor over interactive hit zones.
+    fn hit_interactive(&self, _local: Point) -> bool {
+        false
+    }
+
     fn interact_toggle(&mut self, _local: Point) -> bool {
         false
     }

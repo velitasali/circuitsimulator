@@ -880,15 +880,23 @@ impl Canvas {
         selected
     }
 
+    /// Returns `true` if the most recent mouse press/release actuated an
+    /// interactive component control.
+    pub fn last_click_interacted(&self) -> bool {
+        self.last_click_interacted
+    }
+
     /// Returns `true` when the canvas is idle (no active drag, rubber-band,
-    /// wire drawing, linking, or board-layout editing) and a single non-node
-    /// component is selected.
+    /// wire drawing, linking, or board-layout editing), the last click did not
+    /// actuate an interactive control, and a single non-node component is
+    /// selected.
     pub fn can_auto_open_properties(&self) -> bool {
         !self.banding
             && !self.scene.drawing()
             && self.link_mode.is_none()
             && self.board_layout.is_none()
             && matches!(self.drag, Drag::None)
+            && !self.last_click_interacted
             && self.single_selected_item_uid().is_some()
     }
 }

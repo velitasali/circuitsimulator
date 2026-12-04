@@ -183,8 +183,12 @@ impl Component for Ldr {
         Rect::new(-11.0, -4.5, 22.0, 9.0)
     }
 
+    fn hit_interactive(&self, local: Point) -> bool {
+        local.x.abs() <= 12.0 && local.y.abs() <= 8.0
+    }
+
     fn interact_toggle(&mut self, local: Point) -> bool {
-        if local.x.abs() <= 12.0 && local.y.abs() <= 8.0 {
+        if self.hit_interactive(local) {
             let step = if self.dial_step > 0.0 {
                 self.dial_step
             } else {

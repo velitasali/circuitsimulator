@@ -4,7 +4,7 @@ use super::component::{DialState, stamp_two_terminal, two_terminal_pins};
 use super::prop_links;
 use super::props::{PropDef, PropError, PropUpdate, PropValue, expect_float};
 use super::{CompPin, Component, ComponentChange, Dialed, Stampable, TwoTerminal};
-use crate::canvas::Rect;
+use crate::canvas::{Point, Rect};
 use crate::elements::{self, CAPACITOR_DEFAULT_OHMS, Kind};
 use crate::matrix::CircMatrix;
 
@@ -251,9 +251,11 @@ impl Component for VarCapacitor {
     fn body(&self) -> Rect {
         Rect::new(-14.0, -33.0, 28.0, 42.0)
     }
-    fn interact_toggle(&mut self, local: crate::canvas::Point) -> bool {
-        let knob_hit = local.x.hypot(local.y - (-19.0)) <= 16.0;
-        if knob_hit {
+    fn hit_interactive(&self, local: Point) -> bool {
+        local.x.hypot(local.y - (-19.0)) <= 16.0
+    }
+    fn interact_toggle(&mut self, local: Point) -> bool {
+        if self.hit_interactive(local) {
             let step = (self.max_c - self.min_c) / 20.0;
             let mut val = self.capacitance + step;
             if val > self.max_c {

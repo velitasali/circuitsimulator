@@ -641,6 +641,10 @@ macro_rules! each_migrated_mut {
 }
 
 impl Part {
+    pub fn hit_interactive(&self, local: Point) -> bool {
+        each_migrated!(self, |p| p.hit_interactive(local))
+    }
+
     pub fn interact_toggle(&mut self, local: Point) -> bool {
         each_migrated_mut!(self, |p| p.interact_toggle(local))
     }

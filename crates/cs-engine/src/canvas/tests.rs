@@ -4112,6 +4112,115 @@ fn single_selected_uid_and_auto_open_guard() {
 }
 
 #[test]
+fn interactive_hit_zones_suppress_auto_open_and_double_click_properties() {
+    let mut c = Canvas::empty();
+    c.set_view_size(800.0, 600.0);
+    let sw_id = c.scene.add_switch(0.0, 0.0, false);
+    let push_id = c.scene.add_push(120.0, 0.0);
+    let pot_id = c.scene.add_potentiometer(240.0, 0.0);
+    let vs_id = c.scene.add_volt_source(360.0, 0.0);
+    let res_id = c.scene.add_resistor(480.0, 0.0, 1000.0);
+
+    // 1. Switch: hovering body shows PointingHand; clicking toggles without auto-opening overlay.
+    let sw_pt = item_of(&c, Point::new(0.0, 0.0));
+    c.mouse_move(sw_pt.x, sw_pt.y, 0, 0);
+    assert_eq!(c.cursor(), CursorKind::PointingHand);
+
+    c.mouse_press(BUTTON_LEFT, sw_pt.x, sw_pt.y, 0);
+    assert!(c.last_click_interacted());
+    c.mouse_release(BUTTON_LEFT, sw_pt.x, sw_pt.y, 0);
+    assert_eq!(c.single_selected_item_uid(), Some(sw_id.as_str()));
+    assert!(!c.can_auto_open_properties());
+
+    // Rapid second click (Qt sequence: press -> double_click -> release) toggles back
+    // without opening the standalone properties window.
+    c.mouse_press(BUTTON_LEFT, sw_pt.x, sw_pt.y, 0);
+    let dbl = c.mouse_double_click(BUTTON_LEFT, sw_pt.x, sw_pt.y, 0);
+    assert!(!dbl.open_props);
+    assert!(!c.prop_open());
+    c.mouse_release(BUTTON_LEFT, sw_pt.x, sw_pt.y, 0);
+    assert!(!c.can_auto_open_properties());
+    assert!(matches!(
+        &c.scene().item_by_id(&sw_id).unwrap().kind,
+        Part::Switch(s) if !s.checked
+    ));
+
+    // Double-clicking the switch's pin stem still opens Properties.
+    let sw_pin = item_of(&c, Point::new(-16.0, 0.0));
+    let pin_dbl = c.mouse_double_click(BUTTON_LEFT, sw_pin.x, sw_pin.y, 0);
+    assert!(pin_dbl.open_props);
+    assert_eq!(c.prop_uid(), Some(sw_id.as_str()));
+    c.close_properties();
+
+    // 2. Push button: hover PointingHand, click suppresses auto-open, double-click suppressed.
+    let push_pt = item_of(&c, Point::new(120.0, 0.0));
+    c.mouse_move(push_pt.x, push_pt.y, 0, 0);
+    assert_eq!(c.cursor(), CursorKind::PointingHand);
+    c.mouse_press(BUTTON_LEFT, push_pt.x, push_pt.y, 0);
+    assert!(c.last_click_interacted());
+    let push_dbl = c.mouse_double_click(BUTTON_LEFT, push_pt.x, push_pt.y, 0);
+    assert!(!push_dbl.open_props);
+    c.mouse_release(BUTTON_LEFT, push_pt.x, push_pt.y, 0);
+    assert_eq!(c.single_selected_item_uid(), Some(push_id.as_str()));
+    assert!(!c.can_auto_open_properties());
+
+    // 3. Potentiometer: knob is interactive, resistor body below is passive.
+    let pot_knob = item_of(&c, Point::new(240.0, -19.0));
+    c.mouse_move(pot_knob.x, pot_knob.y, 0, 0);
+    assert_eq!(c.cursor(), CursorKind::PointingHand);
+    c.mouse_press(BUTTON_LEFT, pot_knob.x, pot_knob.y, 0);
+    c.mouse_release(BUTTON_LEFT, pot_knob.x, pot_knob.y, 0);
+    assert!(!c.can_auto_open_properties());
+    let knob_dbl = c.mouse_double_click(BUTTON_LEFT, pot_knob.x, pot_knob.y, 0);
+    assert!(!knob_dbl.open_props);
+
+    let pot_body = item_of(&c, Point::new(240.0, 0.0));
+    c.mouse_move(pot_body.x, pot_body.y, 0, 0);
+    assert_eq!(c.cursor(), CursorKind::Arrow);
+    c.mouse_press(BUTTON_LEFT, pot_body.x, pot_body.y, 0);
+    c.mouse_release(BUTTON_LEFT, pot_body.x, pot_body.y, 0);
+    assert!(c.can_auto_open_properties());
+    let body_dbl = c.mouse_double_click(BUTTON_LEFT, pot_body.x, pot_body.y, 0);
+    assert!(body_dbl.open_props);
+    assert_eq!(c.prop_uid(), Some(pot_id.as_str()));
+    c.close_properties();
+
+    // 4. VoltSource: power button at bottom is interactive, upper housing is passive.
+    let vs_btn = item_of(&c, Point::new(360.0, 16.0));
+    c.mouse_move(vs_btn.x, vs_btn.y, 0, 0);
+    assert_eq!(c.cursor(), CursorKind::PointingHand);
+    c.mouse_press(BUTTON_LEFT, vs_btn.x, vs_btn.y, 0);
+    c.mouse_release(BUTTON_LEFT, vs_btn.x, vs_btn.y, 0);
+    assert!(!c.can_auto_open_properties());
+    assert!(
+        !c.mouse_double_click(BUTTON_LEFT, vs_btn.x, vs_btn.y, 0)
+            .open_props
+    );
+
+    let vs_body = item_of(&c, Point::new(360.0, -8.0));
+    c.mouse_move(vs_body.x, vs_body.y, 0, 0);
+    assert_eq!(c.cursor(), CursorKind::Arrow);
+    c.mouse_press(BUTTON_LEFT, vs_body.x, vs_body.y, 0);
+    c.mouse_release(BUTTON_LEFT, vs_body.x, vs_body.y, 0);
+    assert!(c.can_auto_open_properties());
+    let vs_dbl = c.mouse_double_click(BUTTON_LEFT, vs_body.x, vs_body.y, 0);
+    assert!(vs_dbl.open_props);
+    assert_eq!(c.prop_uid(), Some(vs_id.as_str()));
+    c.close_properties();
+
+    // 5. Passive Resistor: still shows Arrow, auto-opens overlay, and opens on double-click.
+    let res_pt = item_of(&c, Point::new(480.0, 0.0));
+    c.mouse_move(res_pt.x, res_pt.y, 0, 0);
+    assert_eq!(c.cursor(), CursorKind::Arrow);
+    c.mouse_press(BUTTON_LEFT, res_pt.x, res_pt.y, 0);
+    c.mouse_release(BUTTON_LEFT, res_pt.x, res_pt.y, 0);
+    assert!(c.can_auto_open_properties());
+    let res_dbl = c.mouse_double_click(BUTTON_LEFT, res_pt.x, res_pt.y, 0);
+    assert!(res_dbl.open_props);
+    assert_eq!(c.prop_uid(), Some(res_id.as_str()));
+}
+
+#[test]
 fn corner_resize_rectangle_anchors_opposite_corner_and_undoes() {
     let mut c = Canvas::empty();
     c.set_view_size(800.0, 600.0);

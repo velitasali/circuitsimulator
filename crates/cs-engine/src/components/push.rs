@@ -192,6 +192,10 @@ impl Component for Push {
         Rect::new(-12.0, 8.0 - h, 24.0, h)
     }
 
+    fn hit_interactive(&self, local: Point) -> bool {
+        self.body().contains_point(local)
+    }
+
     fn interact_toggle(&mut self, _local: Point) -> bool {
         false
     }

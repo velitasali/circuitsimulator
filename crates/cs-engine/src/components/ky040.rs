@@ -151,8 +151,12 @@ impl Component for KY040 {
         }
     }
 
+    fn hit_interactive(&self, local: Point) -> bool {
+        local.x.hypot(local.y) <= 12.0
+    }
+
     fn interact_press(&mut self, local: Point) -> bool {
-        if local.x.hypot(local.y) <= 12.0 {
+        if self.hit_interactive(local) {
             self.btn_closed = true;
             true
         } else {

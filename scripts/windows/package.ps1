@@ -445,17 +445,26 @@ function Build-MsixPackage {
     $manifestOut = Join-Path $staging "AppxManifest.xml"
     [System.IO.File]::WriteAllText($manifestOut, $manifestXml, (New-Object System.Text.UTF8Encoding($false)))
 
+    $priRoot = Join-Path $Root "dist\pri-staging"
     $priConfig = Join-Path $Root "dist\priconfig.xml"
     $priTempOut = Join-Path $Root "dist\resources.pri"
+    $priDump = Join-Path $Root "dist\resources.pri.xml"
     $priDest = Join-Path $staging "resources.pri"
     try {
         Write-Host "Generating resources.pri with makepri.exe..."
-        # Index only \Assets into a single unified resources.pri (no split scale PRI files
-        # and no false qualifier warnings from Qt/MinGW DLL filenames).
+        # Stage only Assets\ under an isolated project root and index from "\" so
+        # makepri preserves the "Assets" ResourceMapSubtree (Files/Assets/*.png),
+        # matching AppxManifest.xml paths without indexing Qt/MinGW/QML files.
+        if (Test-Path $priRoot) {
+            Remove-Item -Recurse -Force $priRoot
+        }
+        New-Item -ItemType Directory -Path $priRoot | Out-Null
+        Copy-Item -Recurse -Force $assetsDir (Join-Path $priRoot "Assets")
+
         $priConfigXml = @"
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <resources targetOsVersion="10.0.0" majorVersion="1">
-  <index root="\" startIndexAt="\Assets">
+  <index root="\" startIndexAt="\">
     <default>
       <qualifier name="Language" value="en-US"/>
       <qualifier name="Contrast" value="standard"/>
@@ -475,14 +484,37 @@ function Build-MsixPackage {
 </resources>
 "@
         [System.IO.File]::WriteAllText($priConfig, $priConfigXml, (New-Object System.Text.UTF8Encoding($false)))
-        Remove-Item -Force -ErrorAction SilentlyContinue $priTempOut
-        & $makePri new /pr $staging /cf $priConfig /mn $manifestOut /of $priTempOut /o | Out-Host
+        Remove-Item -Force -ErrorAction SilentlyContinue $priTempOut, $priDump
+        & $makePri new /pr $priRoot /cf $priConfig /mn $manifestOut /of $priTempOut /o | Out-Host
         if ($LASTEXITCODE -ne 0) {
             throw "makepri new failed with exit code $LASTEXITCODE"
         }
+
+        # Verify all AppxManifest.xml asset references resolve under Files/Assets/.
+        & $makePri dump /if $priTempOut /of $priDump /o | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "makepri dump verification failed with exit code $LASTEXITCODE"
+        }
+        [xml]$priXml = Get-Content -Raw -Encoding utf8 $priDump
+        $indexedUris = @($priXml.SelectNodes("//NamedResource/@uri") | ForEach-Object { $_.Value })
+        $requiredAssets = @(
+            "StoreLogo.png",
+            "Square44x44Logo.png",
+            "Square150x150Logo.png",
+            "SmallTile.png",
+            "Wide310x150Logo.png"
+        )
+        foreach ($asset in $requiredAssets) {
+            $expectedSuffix = "/Files/Assets/$asset"
+            if (-not ($indexedUris | Where-Object { $_.EndsWith($expectedSuffix, [System.StringComparison]::OrdinalIgnoreCase) })) {
+                throw "resources.pri verification failed: missing expected resource '$expectedSuffix'."
+            }
+        }
+
         Move-Item -Force $priTempOut $priDest
     } finally {
-        Remove-Item -Force -ErrorAction SilentlyContinue $priConfig, $priTempOut
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $priRoot
+        Remove-Item -Force -ErrorAction SilentlyContinue $priConfig, $priTempOut, $priDump
     }
 
     $msixName = if ($MsixStore) { "CircuitSimulator-store-$ResolvedArch.msix" } else { "CircuitSimulator-$ResolvedArch.msix" }

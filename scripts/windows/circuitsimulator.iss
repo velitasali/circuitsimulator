@@ -7,6 +7,12 @@
   #define CargoToml AddBackslash(SourcePath) + "..\..\Cargo.toml"
   #define MyAppVersion StringChange(ReadIni(CargoToml, "workspace.package", "version", "0.1.0"), '"', '')
 #endif
+#ifndef MyAppArch
+  #define MyAppArch "x64"
+#endif
+#ifndef MyOutputBaseFilename
+  #define MyOutputBaseFilename "CircuitSimulator-setup-" + MyAppArch
+#endif
 #define MyAppPublisher "Veli Tasalı"
 #define MyAppURL "https://github.com/velitasali/CircuitSimulator"
 #define MyAppExeName "circuitsimulator.exe"
@@ -24,13 +30,19 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=..\..\dist
-OutputBaseFilename=CircuitSimulator-setup
+OutputBaseFilename={#MyOutputBaseFilename}
 SetupIconFile=..\..\resources\icons\circuitsimulator.ico
 UninstallDisplayIcon={app}\circuitsimulator.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+#if MyAppArch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
+ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ChangesAssociations=yes

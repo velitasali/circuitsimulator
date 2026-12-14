@@ -69,11 +69,17 @@ fn main() {
 
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if env == "msvc" {
+        build.define("_CRT_SECURE_NO_WARNINGS", None);
+    }
     match arch.as_str() {
         "aarch64" => {
             build.file(src.join("as_callfunc_arm64.cpp"));
             let asm = if os == "macos" {
                 "as_callfunc_arm64_xcode.S"
+            } else if os == "windows" && env == "msvc" {
+                "as_callfunc_arm64_msvc.asm"
             } else {
                 "as_callfunc_arm64_gcc.S"
             };

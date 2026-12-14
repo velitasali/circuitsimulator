@@ -51,7 +51,7 @@
 .global CallARM64Float
 .global CallARM64
 
-#if !defined(__MACH__)
+#if !defined(__MACH__) && !defined(_WIN32)
 .type GetHFAReturnDouble, %function
 .type GetHFAReturnFloat, %function
 .type CallARM64Ret128, %function

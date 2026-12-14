@@ -53,7 +53,7 @@
     ALIGN   4
 GetHFAReturnDouble PROC
     adr     x9, |populateDoubles|
-    sub     x9, x9, x1, lsr 1 ; x9 -= returnSize >> 1; (/2 because double is 2x instruction size)
+    sub     x9, x9, x2, lsr 1 ; x9 -= returnSize >> 1; (/2 because double is 2x instruction size)
     br      x9
 
     str     d3, [x0, #0x18]
@@ -68,7 +68,7 @@ GetHFAReturnDouble PROC
     ALIGN   4
 GetHFAReturnFloat PROC
     adr     x9, |populateFloats|
-    sub     x9, x9, x2 // x9 -= returnSize; (already 4 bytes per return)
+    sub     x9, x9, x2 ; x9 -= returnSize; (already 4 bytes per return)
     br      x9
 
     str     s3, [x1, #0x4]
@@ -89,18 +89,12 @@ GetHFAReturnFloat PROC
 ;)
     ALIGN   4
 CallARM64Double PROC
-    stp     fp, lr, [sp,#-0x10]!
-    bl      CallARM64
-    ldp     fp, lr, [sp,#-0x10]!
-    ret
+    b       CallARM64
     ENDP ; CallARM64Double
 
     ALIGN   4
 CallARM64Float PROC
-    stp     fp, lr, [sp,#-0x10]!
-    bl      CallARM64
-    ldp     fp, lr, [sp,#-0x10]!
-    ret
+    b       CallARM64
     ENDP ; CallARM64Float
 
     ALIGN   4

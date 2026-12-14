@@ -210,9 +210,13 @@ Rectangle {
                         }
                     }
 
-                    Header { text: I18n.tr( "Updates" ) }
+                    Header {
+                        visible: !Updater.storeManaged
+                        text: I18n.tr( "Updates" )
+                    }
 
                     Check {
+                        visible: !Updater.storeManaged
                         text: I18n.tr( "Check for updates on start" )
                         checked: AppDialog.autoUpdate
                         onToggled: AppDialog.autoUpdate = checked

@@ -334,6 +334,70 @@
 // Not implemented by default. Undefined with tested platforms.
 #define AS_NO_THISCALL_FUNCTOR_METHOD
 
+// Microsoft Visual C++
+#if defined( _MSC_VER ) && !defined( __MWERKS__ )
+#if defined( _M_X64 ) || defined( _M_ARM64 )
+#define MULTI_BASE_OFFSET( x ) ( *( (const asDWORD*) ( &x ) + 2 ) )
+#define VIRTUAL_BASE_OFFSET( x ) ( *( (const asDWORD*) ( &x ) + 4 ) )
+#else
+#define MULTI_BASE_OFFSET( x ) ( *( (const asDWORD*) ( &x ) + 1 ) )
+#define VIRTUAL_BASE_OFFSET( x ) ( *( (const asDWORD*) ( &x ) + 3 ) )
+#endif
+#define HAVE_VIRTUAL_BASE_OFFSET
+#define THISCALL_RETURN_SIMPLE_IN_MEMORY
+#define THISCALL_PASS_OBJECT_POINTER_IN_ECX
+#define asVSNPRINTF( a, b, c, d ) vsnprintf_s( a, b, _TRUNCATE, c, d )
+#define AS_WINDOWS_THREADS
+#define THISCALL_CALLEE_POPS_ARGUMENTS
+#define STDCALL __stdcall
+#define AS_SIZEOF_BOOL 1
+#define COMPLEX_OBJS_PASSED_BY_REF
+#define ASM_INTEL
+
+#if defined( WIN32 ) || defined( _WIN32 ) || defined( _WIN64 )
+#define AS_WIN
+#endif
+
+#if defined( _M_IX86 ) && !defined( __LP64__ )
+#define AS_X86
+#undef AS_NO_THISCALL_FUNCTOR_METHOD
+#elif defined( _M_X64 )
+#define AS_X64_MSVC
+#undef AS_NO_THISCALL_FUNCTOR_METHOD
+#define AS_CALLEE_DESTROY_OBJ_BY_VAL
+#define AS_LARGE_OBJS_PASSED_BY_REF
+#define AS_LARGE_OBJ_MIN_SIZE 3
+#define COMPLEX_RETURN_MASK                                                                                            \
+    ( asOBJ_APP_CLASS_CONSTRUCTOR | asOBJ_APP_CLASS_DESTRUCTOR | asOBJ_APP_CLASS_ASSIGNMENT                            \
+      | asOBJ_APP_CLASS_COPY_CONSTRUCTOR | asOBJ_APP_ARRAY | asOBJ_APP_CLASS_MORE_CONSTRUCTORS )
+#define COMPLEX_MASK ( asOBJ_APP_CLASS_COPY_CONSTRUCTOR | asOBJ_APP_ARRAY )
+#elif defined( _M_ARM64 )
+#define AS_ARM64
+#define AS_ARM64_MSVC
+#undef STDCALL
+#define STDCALL
+#undef AS_NO_THISCALL_FUNCTOR_METHOD
+#define HAS_128_BIT_PRIMITIVES
+#define COMPLEX_MASK ( asOBJ_APP_CLASS_COPY_CONSTRUCTOR | asOBJ_APP_ARRAY )
+#define COMPLEX_RETURN_MASK                                                                                            \
+    ( asOBJ_APP_CLASS_CONSTRUCTOR | asOBJ_APP_CLASS_DESTRUCTOR | asOBJ_APP_CLASS_ASSIGNMENT | asOBJ_APP_ARRAY          \
+      | asOBJ_APP_CLASS_MORE_CONSTRUCTORS )
+#else
+#define AS_MAX_PORTABILITY
+#endif
+
+#ifndef COMPLEX_MASK
+#define COMPLEX_MASK ( asOBJ_APP_ARRAY )
+#endif
+#ifndef COMPLEX_RETURN_MASK
+#define COMPLEX_RETURN_MASK                                                                                            \
+    ( asOBJ_APP_CLASS_CONSTRUCTOR | asOBJ_APP_CLASS_DESTRUCTOR | asOBJ_APP_CLASS_ASSIGNMENT | asOBJ_APP_ARRAY          \
+      | asOBJ_APP_CLASS_MORE_CONSTRUCTORS )
+#endif
+
+#define UNREACHABLE_RETURN
+#endif
+
 // GNU C (and MinGW or Cygwin on Windows)
 // Use the following command to determine predefined macros: echo . | g++ -dM -E -
 // MSVC2015 can now use CLang too, but it shouldn't go in here
@@ -504,6 +568,22 @@
 #define AS_LARGE_OBJS_PASSED_BY_REF
 #define AS_LARGE_OBJ_MIN_SIZE 3
 #define COMPLEX_OBJS_PASSED_BY_REF
+#elif defined( __aarch64__ )
+#define AS_ARM64
+#undef STDCALL
+#define STDCALL
+#undef GNU_STYLE_VIRTUAL_METHOD
+#undef AS_NO_THISCALL_FUNCTOR_METHOD
+#define HAS_128_BIT_PRIMITIVES
+#define CDECL_RETURN_SIMPLE_IN_MEMORY
+#define STDCALL_RETURN_SIMPLE_IN_MEMORY
+#define THISCALL_RETURN_SIMPLE_IN_MEMORY
+#undef THISCALL_RETURN_SIMPLE_IN_MEMORY_MIN_SIZE
+#undef CDECL_RETURN_SIMPLE_IN_MEMORY_MIN_SIZE
+#undef STDCALL_RETURN_SIMPLE_IN_MEMORY_MIN_SIZE
+#define THISCALL_RETURN_SIMPLE_IN_MEMORY_MIN_SIZE 5
+#define CDECL_RETURN_SIMPLE_IN_MEMORY_MIN_SIZE 5
+#define STDCALL_RETURN_SIMPLE_IN_MEMORY_MIN_SIZE 5
 #else
 #define AS_MAX_PORTABILITY
 #endif

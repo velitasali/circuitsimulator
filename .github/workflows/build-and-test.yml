@@ -29,23 +29,41 @@ jobs:
         include:
           # Qt 6.10 keeps the repository layout aqtinstall 3.3.0 can fetch.
           # 6.11 on Windows needs a newer aqt. The C++ sources require Qt 6.6.
-          - name: Ubuntu
+          - name: Ubuntu-x64
             os: ubuntu-latest
+            qt-host: linux
             qt-arch: linux_gcc_64
-          # AngelScript's Windows calling convention is the MinGW one
-          # (AS_X64_MINGW), and cs-app passes GCC -std=c++17 to cc.
-          - name: Windows
+            rust-toolchain: stable
+          - name: Ubuntu-arm64
+            os: ubuntu-24.04-arm
+            qt-host: linux_arm64
+            qt-arch: linux_gcc_arm64
+            rust-toolchain: stable
+          # Windows x64 uses MinGW (AS_X64_MINGW), while Windows ARM64 uses
+          # MSVC (win64_msvc2022_arm64 + AS_ARM64_MSVC).
+          - name: Windows-x64
             os: windows-latest
+            win-toolchain: mingw
+            qt-host: windows
             qt-arch: win64_mingw
-          - name: macOS
+            rust-toolchain: stable-x86_64-pc-windows-gnu
+          - name: Windows-arm64
+            os: windows-11-arm
+            win-toolchain: msvc
+            qt-host: windows_arm64
+            qt-arch: win64_msvc2022_arm64
+            rust-toolchain: stable-aarch64-pc-windows-msvc
+          - name: macOS-arm64
             os: macos-latest
+            qt-host: mac
             qt-arch: clang_64
+            rust-toolchain: stable
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
       - name: Install MinGW
-        if: runner.os == 'Windows'
+        if: matrix.win-toolchain == 'mingw'
         id: msys2
         uses: msys2/setup-msys2@v2
         with:
@@ -58,7 +76,7 @@ jobs:
           path-type: inherit
 
       - name: Select the MinGW compilers
-        if: runner.os == 'Windows'
+        if: matrix.win-toolchain == 'mingw'
         shell: pwsh
         run: |
           "CC=gcc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -70,19 +88,29 @@ jobs:
             "VK_ICD_FILENAMES=$lvpJson" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           }
 
+      - name: Setup MSVC ARM64 environment
+        if: matrix.win-toolchain == 'msvc'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ runner.os == 'Windows' && 'stable-x86_64-pc-windows-gnu' || 'stable' }}
+          toolchain: ${{ matrix.rust-toolchain }}
           components: rustfmt, clippy
 
-      - name: Confirm the Windows GNU host
+      - name: Confirm the Windows host toolchain
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $info = rustc -vV | Out-String
           Write-Host $info
-          if ($info -notmatch "host: x86_64-pc-windows-gnu") { exit 1 }
+          $expected = if ("${{ matrix.win-toolchain }}" -eq "msvc") { "host: aarch64-pc-windows-msvc" } else { "host: x86_64-pc-windows-gnu" }
+          if ($info -notmatch [regex]::Escape($expected)) {
+            Write-Error "Expected $expected"
+            exit 1
+          }
 
       - name: Install Linux packages
         if: runner.os == 'Linux'
@@ -95,6 +123,7 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.10.3"
+          host: ${{ matrix.qt-host }}
           arch: ${{ matrix.qt-arch }}
           modules: qtshadertools
           cache: true
@@ -121,7 +150,7 @@ jobs:
       # Qt's bin is prepended above. Put MinGW back in front so rustc links
       # with this gcc and the test process loads its libstdc++.
       - name: Prefer the MinGW runtime
-        if: runner.os == 'Windows'
+        if: matrix.win-toolchain == 'mingw'
         shell: pwsh
         run: |
           $msysRoot = "${{ steps.msys2.outputs.msys2-location }}"
@@ -139,6 +168,8 @@ jobs:
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
 
       - name: Format
         run: cargo fmt --all -- --check

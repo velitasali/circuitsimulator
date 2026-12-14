@@ -247,11 +247,19 @@ fn moc_bin() -> PathBuf {
         if candidate.exists() {
             return candidate;
         }
+        let exe = Path::new(&p).join("moc.exe");
+        if exe.exists() {
+            return exe;
+        }
     }
     if let Some(p) = qmake_query("QT_HOST_BINS") {
         let candidate = Path::new(&p).join("moc");
         if candidate.exists() {
             return candidate;
+        }
+        let exe = Path::new(&p).join("moc.exe");
+        if exe.exists() {
+            return exe;
         }
     }
     PathBuf::from("moc")

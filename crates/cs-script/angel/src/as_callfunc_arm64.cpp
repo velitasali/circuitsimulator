@@ -98,6 +98,11 @@ static inline bool IsRegisterHFA( const asCDataType& type ) {
          || type.IsReference() )
         return false;
 
+#if defined( AS_ARM64_MSVC )
+    if ( typeInfo->flags & asOBJ_APP_CLASS_UNION )
+        return false;
+#endif
+
     const bool doubles = ( typeInfo->flags & asOBJ_APP_CLASS_ALIGN8 ) != 0;
     const int maxAllowedSize = doubles ? sizeof( double ) * HFA_RET_REGISTERS : sizeof( float ) * HFA_RET_REGISTERS;
 
@@ -111,6 +116,12 @@ static inline bool IsRegisterHFA( const asCDataType& type ) {
 static inline bool IsRegisterHFAParameter( const asCDataType& type, const asQWORD numFloatRegArgs ) {
     if ( !IsRegisterHFA( type ) )
         return false;
+
+#if defined( AS_ARM64_MSVC )
+    const asCTypeInfo* const typeInfo = type.GetTypeInfo();
+    if ( typeInfo->flags & ( asOBJ_APP_CLASS_CONSTRUCTOR | asOBJ_APP_CLASS_DESTRUCTOR | asOBJ_APP_CLASS_ASSIGNMENT ) )
+        return false;
+#endif
 
     const bool doubles = ( type.GetTypeInfo()->flags & asOBJ_APP_CLASS_ALIGN8 ) != 0;
     const int registersUsed = type.GetSizeInMemoryDWords() / ( doubles ? sizeof( double ) : sizeof( float ) );
@@ -143,10 +154,13 @@ asQWORD CallSystemFunctionNative( asCContext* context, asCScriptFunction* descr,
     asFUNCTION_t func = sysFunc->func;
     int callConv = sysFunc->callConv;
     asQWORD retQW = 0;
+#if defined( AS_ARM64_MSVC )
+    bool returnRegisterSet = false;
+#endif
 
-    asQWORD gpRegArgs[GP_ARG_REGISTERS];
-    asQWORD floatRegArgs[FLOAT_ARG_REGISTERS];
-    asQWORD stackArgs[64]; // It's how many x64 users can have
+    asQWORD gpRegArgs[GP_ARG_REGISTERS] = { 0 };
+    asQWORD floatRegArgs[FLOAT_ARG_REGISTERS] = { 0 };
+    asQWORD stackArgs[64] = { 0 }; // It's how many x64 users can have
     asQWORD numGPRegArgs = 0;
     asQWORD numFloatRegArgs = 0;
     asQWORD numStackArgs = 0;
@@ -162,6 +176,14 @@ asQWORD CallSystemFunctionNative( asCContext* context, asCScriptFunction* descr,
         // Add the object pointer as the first parameter
         gpRegArgs[numGPRegArgs++] = (asQWORD) obj;
     }
+
+#if defined( AS_ARM64_MSVC )
+    // Windows ARM64 ABI passes the hidden return buffer address in x0 (or x1 if `this` is in x0).
+    if ( !returnRegisterSet && sysFunc->hostReturnInMemory ) {
+        gpRegArgs[numGPRegArgs++] = (asQWORD) retPointer;
+        returnRegisterSet = true;
+    }
+#endif
 
     if ( callConv == ICC_CDECL_OBJFIRST || callConv == ICC_CDECL_OBJFIRST_RETURNINMEM ) {
         // Add the object pointer as the first parameter
@@ -371,10 +393,15 @@ asQWORD CallSystemFunctionNative( asCContext* context, asCScriptFunction* descr,
         else
             *(double*) &retQW = CallARM64Double( gpRegArgs, numGPRegArgs, floatRegArgs, numFloatRegArgs, stackArgs,
                                                  numStackArgs, func );
-    } else if ( sysFunc->hostReturnInMemory )
+    } else if ( sysFunc->hostReturnInMemory ) {
+#if !defined( AS_ARM64_MSVC )
         retQW = CallARM64RetInMemory( gpRegArgs, numGPRegArgs, floatRegArgs, numFloatRegArgs, stackArgs, numStackArgs,
                                       retPointer, func );
-    else {
+#else
+        CallARM64( gpRegArgs, numGPRegArgs, floatRegArgs, numFloatRegArgs, stackArgs, numStackArgs, func );
+        retQW = (asQWORD) retPointer;
+#endif
+    } else {
         if ( retType.GetSizeInMemoryBytes() > sizeof( asQWORD ) )
             retQW = CallARM64Ret128( gpRegArgs, numGPRegArgs, floatRegArgs, numFloatRegArgs, stackArgs, numStackArgs,
                                      &retQW2, func );

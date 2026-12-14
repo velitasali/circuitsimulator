@@ -61,7 +61,7 @@ Rectangle {
                     }
 
                     AppText {
-                        visible: Updater.hasChecked && Updater.errorText === ""
+                        visible: !Updater.storeManaged && Updater.hasChecked && Updater.errorText === ""
                         text: Updater.publishedAt !== ""
                             ? I18n.tr("Latest: %1 (%2)").replace("%1", Updater.latestVersion).replace("%2", Updater.publishedAt)
                             : I18n.tr("Latest: %1").replace("%1", Updater.latestVersion)
@@ -109,24 +109,30 @@ Rectangle {
                 }
 
                 AppIcon {
-                    visible: !Updater.checking && !Updater.downloading && Updater.statusText !== ""
-                    icon: Updater.errorText !== ""
-                        ? "warning"
-                        : Updater.updateAvailable
-                            ? "file_download"
-                            : "check"
+                    visible: !Updater.checking && !Updater.downloading && (Updater.storeManaged || Updater.statusText !== "")
+                    icon: Updater.storeManaged
+                        ? "check"
+                        : Updater.errorText !== ""
+                            ? "warning"
+                            : Updater.updateAvailable
+                                ? "file_download"
+                                : "check"
                     size: 18
-                    color: Updater.errorText !== ""
-                        ? CircuitCanvas.msgWarnBg
-                        : Updater.updateAvailable
-                            ? appTheme.highlight
-                            : CircuitCanvas.msgOkBg
+                    color: Updater.storeManaged
+                        ? CircuitCanvas.msgOkBg
+                        : Updater.errorText !== ""
+                            ? CircuitCanvas.msgWarnBg
+                            : Updater.updateAvailable
+                                ? appTheme.highlight
+                                : CircuitCanvas.msgOkBg
                 }
 
                 AppText {
-                    text: Updater.statusText !== ""
-                        ? Updater.statusText
-                        : I18n.tr("Click 'Check for Updates' to query the latest GitHub release.")
+                    text: Updater.storeManaged
+                        ? I18n.tr("Updates are managed automatically by Microsoft Store.")
+                        : Updater.statusText !== ""
+                            ? Updater.statusText
+                            : I18n.tr("Click 'Check for Updates' to query the latest GitHub release.")
                     color: appTheme.windowText
                     wrapMode: Text.WordWrap
                     Layout.fillWidth: true
@@ -136,6 +142,7 @@ Rectangle {
 
         // Release notes box
         ColumnLayout {
+            visible: !Updater.storeManaged
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 6
@@ -192,7 +199,7 @@ Rectangle {
 
         // Build / Package selector (auto-detects current build type at index 0, allows choosing alternative)
         ColumnLayout {
-            visible: Updater.updateAvailable && Updater.assets.length > 0
+            visible: !Updater.storeManaged && Updater.updateAvailable && Updater.assets.length > 0
             Layout.fillWidth: true
             spacing: 6
 
@@ -231,7 +238,7 @@ Rectangle {
 
         // Downloaded file actions bar
         Rectangle {
-            visible: Updater.downloadedPath !== ""
+            visible: !Updater.storeManaged && Updater.downloadedPath !== ""
             Layout.fillWidth: true
             implicitHeight: downloadedRow.implicitHeight + 14
             radius: 10
@@ -275,18 +282,34 @@ Rectangle {
             }
         }
 
+        // Spacer when release notes are hidden in store-managed mode
+        Item {
+            visible: Updater.storeManaged
+            Layout.fillHeight: true
+        }
+
         // Footer buttons
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
 
             AppButton {
+                visible: Updater.storeManaged
+                text: I18n.tr("Open in Microsoft Store")
+                font: root.uiFont
+                highlighted: true
+                onClicked: Qt.openUrlExternally(Updater.storeUrl)
+            }
+
+            AppButton {
+                visible: !Updater.storeManaged
                 text: I18n.tr("View on GitHub")
                 font: root.uiFont
                 onClicked: Qt.openUrlExternally(Updater.releaseUrl)
             }
 
             AppButton {
+                visible: !Updater.storeManaged
                 text: I18n.tr("Check Again")
                 font: root.uiFont
                 enabled: !Updater.checking && !Updater.downloading
@@ -296,7 +319,7 @@ Rectangle {
             Item { Layout.fillWidth: true }
 
             AppButton {
-                visible: Updater.updateAvailable && Updater.assets.length > 0
+                visible: !Updater.storeManaged && Updater.updateAvailable && Updater.assets.length > 0
                 text: Updater.downloading ? I18n.tr("Downloading...") : I18n.tr("Download Update")
                 font: root.uiFont
                 highlighted: true

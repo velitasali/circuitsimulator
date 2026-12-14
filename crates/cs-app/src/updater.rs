@@ -9,7 +9,9 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::thread;
 
-use cs_engine::updater::{self, BuildKind, GITHUB_RELEASES_PAGE, ReleaseAsset, ReleaseInfo};
+use cs_engine::updater::{
+    self, BuildKind, GITHUB_RELEASES_PAGE, MS_STORE_URL, ReleaseAsset, ReleaseInfo, TargetArch,
+};
 use cs_engine::{i18n, settings};
 use qtbridge::{QObjectHolder, QmlMethodInvoker, qobject};
 
@@ -88,6 +90,15 @@ impl Updater {
     }
 
     fn start_check(&mut self) {
+        if self.detected_kind.is_store_managed() {
+            self.checking = false;
+            self.has_checked = true;
+            self.update_available = false;
+            self.error_text.clear();
+            self.status_text = i18n::tr("Updates are managed automatically by Microsoft Store.");
+            self.state_changed();
+            return;
+        }
         if self.checking {
             return;
         }
@@ -110,6 +121,8 @@ impl Updater {
 #[qobject(Singleton, ConvertToCamelCase)]
 impl Updater {
     qproperty!("currentVersion", Read = current_version, Constant);
+    qproperty!("storeManaged", Read = store_managed, Constant);
+    qproperty!("storeUrl", Read = store_url, Constant);
     qproperty!(
         "latestVersion",
         Read = latest_version,
@@ -174,6 +187,14 @@ impl Updater {
         updater::current_version()
     }
 
+    fn store_managed(&self) -> bool {
+        self.detected_kind.is_store_managed()
+    }
+
+    fn store_url(&self) -> String {
+        MS_STORE_URL.to_string()
+    }
+
     fn latest_version(&self) -> String {
         self.latest_release
             .as_ref()
@@ -210,7 +231,11 @@ impl Updater {
     }
 
     fn detected_build_label(&self) -> String {
-        self.detected_kind.display_label()
+        let base = self.detected_kind.display_label();
+        match TargetArch::current() {
+            Some(arch) => format!("{base} ({})", arch.display_label()),
+            None => base,
+        }
     }
 
     fn update_available(&self) -> bool {
@@ -303,7 +328,7 @@ impl Updater {
             return;
         }
         self.startup_checked = true;
-        if !settings::get().auto_update {
+        if self.detected_kind.is_store_managed() || !settings::get().auto_update {
             return;
         }
         self.start_check();
@@ -328,7 +353,7 @@ impl Updater {
     /// Downloads the currently selected release asset to the user's Downloads folder.
     #[qslot]
     fn download_selected_asset(&mut self) {
-        if self.downloading || self.checking {
+        if self.detected_kind.is_store_managed() || self.downloading || self.checking {
             return;
         }
         let Some(asset) = self.selected_asset().cloned() else {
@@ -368,7 +393,7 @@ impl Updater {
         if !path.exists() {
             return;
         }
-        if self.can_launch_installer() {
+        if self.can_launch_installer() && self.downloaded_kind != Some(BuildKind::WindowsMsix) {
             if Command::new(path).spawn().is_err() {
                 let _ = macos_host::open_local_path(path);
             }
@@ -405,7 +430,11 @@ impl Updater {
                 let curr = updater::current_version();
                 let is_newer = updater::is_newer_version(&curr, &info.version);
                 self.update_available = is_newer;
-                self.os_assets = info.assets_for_os(env::consts::OS, self.detected_kind);
+                self.os_assets = info.assets_for_platform(
+                    env::consts::OS,
+                    TargetArch::current(),
+                    self.detected_kind,
+                );
                 self.selected_asset_index = 0;
                 self.downloaded_path.clear();
                 self.downloaded_kind = None;

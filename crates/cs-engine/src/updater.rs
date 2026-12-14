@@ -12,6 +12,8 @@ use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(windows)]
+use std::ptr;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -34,6 +36,9 @@ pub const GITHUB_LATEST_RELEASE_API: &str =
 /// Public HTML page listing all GitHub releases.
 pub const GITHUB_RELEASES_PAGE: &str = "https://github.com/velitasali/CircuitSimulator/releases";
 
+/// Microsoft Store product protocol URL for CircuitSimulator.
+pub const MS_STORE_URL: &str = "ms-windows-store://pdp/?productid=9P9JG5F1MH3N";
+
 /// Compiled application version from workspace `Cargo.toml`.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -54,6 +59,7 @@ pub fn current_version() -> String {
 pub enum BuildKind {
     WindowsInstaller,
     WindowsPortable,
+    WindowsMsix,
     LinuxAppImage,
     LinuxDeb,
     MacOsDmg,
@@ -65,6 +71,7 @@ impl BuildKind {
         match self {
             Self::WindowsInstaller => "windows-installer",
             Self::WindowsPortable => "windows-portable",
+            Self::WindowsMsix => "windows-msix",
             Self::LinuxAppImage => "linux-appimage",
             Self::LinuxDeb => "linux-deb",
             Self::MacOsDmg => "macos-dmg",
@@ -76,6 +83,7 @@ impl BuildKind {
         match self {
             Self::WindowsInstaller => i18n::tr("Windows Installer (.exe)"),
             Self::WindowsPortable => i18n::tr("Windows Portable (.zip)"),
+            Self::WindowsMsix => i18n::tr("Windows MSIX Package (.msix)"),
             Self::LinuxAppImage => i18n::tr("Linux AppImage (.AppImage)"),
             Self::LinuxDeb => i18n::tr("Debian / Ubuntu Package (.deb)"),
             Self::MacOsDmg => i18n::tr("macOS Disk Image (.dmg)"),
@@ -85,7 +93,7 @@ impl BuildKind {
     /// Target operating system identifier (`"windows"`, `"linux"`, or `"macos"`).
     pub const fn target_os(self) -> &'static str {
         match self {
-            Self::WindowsInstaller | Self::WindowsPortable => "windows",
+            Self::WindowsInstaller | Self::WindowsPortable | Self::WindowsMsix => "windows",
             Self::LinuxAppImage | Self::LinuxDeb => "linux",
             Self::MacOsDmg => "macos",
         }
@@ -93,7 +101,51 @@ impl BuildKind {
 
     /// Whether this package is an executable installer that can be launched directly to upgrade.
     pub const fn is_direct_installer(self) -> bool {
-        matches!(self, Self::WindowsInstaller)
+        matches!(self, Self::WindowsInstaller | Self::WindowsMsix)
+    }
+
+    /// Whether updates for this build are managed by an OS app store rather than GitHub downloads.
+    pub const fn is_store_managed(self) -> bool {
+        matches!(self, Self::WindowsMsix)
+    }
+}
+
+/// Recognized CPU architectures for release assets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TargetArch {
+    X86_64,
+    Aarch64,
+}
+
+impl TargetArch {
+    /// Returns the compiled host CPU architecture, if recognized.
+    pub fn current() -> Option<Self> {
+        Self::from_env_arch(env::consts::ARCH)
+    }
+
+    /// Maps a Rust `env::consts::ARCH` string to [`TargetArch`].
+    pub fn from_env_arch(arch: &str) -> Option<Self> {
+        match arch {
+            "x86_64" => Some(Self::X86_64),
+            "aarch64" => Some(Self::Aarch64),
+            _ => None,
+        }
+    }
+
+    /// Stable architecture identifier.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::Aarch64 => "aarch64",
+        }
+    }
+
+    /// Short human-readable architecture label.
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x64",
+            Self::Aarch64 => "ARM64",
+        }
     }
 }
 
@@ -104,6 +156,8 @@ pub struct ReleaseAsset {
     pub download_url: String,
     pub size: u64,
     pub kind: Option<BuildKind>,
+    #[serde(default)]
+    pub arch: Option<TargetArch>,
 }
 
 impl ReleaseAsset {
@@ -143,11 +197,26 @@ pub struct ReleaseInfo {
 }
 
 impl ReleaseInfo {
-    /// Returns the release assets applicable to `os` (`"windows"`, `"linux"`, or `"macos"`),
-    /// ordered so that the asset matching `preferred_kind` comes first.
-    ///
-    /// If no assets match `os` specifically, returns all downloadable binary assets.
+    /// Returns the release assets applicable to `os` (`"windows"`, `"linux"`, or `"macos"`)
+    /// and the current host CPU architecture, ordered so that the asset matching
+    /// `preferred_kind` comes first.
     pub fn assets_for_os(&self, os: &str, preferred_kind: BuildKind) -> Vec<ReleaseAsset> {
+        self.assets_for_platform(os, TargetArch::current(), preferred_kind)
+    }
+
+    /// Returns the release assets applicable to `os` and `arch`, ordered so that
+    /// assets matching `preferred_kind` and `arch` come first.
+    ///
+    /// When `arch` is specified and at least one OS-matching asset either matches `arch`
+    /// or has no architecture suffix (legacy assets), assets explicitly built for a
+    /// different architecture are excluded. If no assets match `os` specifically, returns
+    /// all downloadable binary assets.
+    pub fn assets_for_platform(
+        &self,
+        os: &str,
+        arch: Option<TargetArch>,
+        preferred_kind: BuildKind,
+    ) -> Vec<ReleaseAsset> {
         let mut matching: Vec<ReleaseAsset> = self
             .assets
             .iter()
@@ -157,14 +226,29 @@ impl ReleaseInfo {
 
         if matching.is_empty() {
             matching = self.assets.clone();
+        } else if let Some(target_arch) = arch {
+            let compatible: Vec<ReleaseAsset> = matching
+                .iter()
+                .filter(|a| a.arch.is_none() || a.arch == Some(target_arch))
+                .cloned()
+                .collect();
+            if !compatible.is_empty() {
+                matching = compatible;
+            }
         }
 
         matching.sort_by_key(|a| {
-            if a.kind == Some(preferred_kind) {
+            let kind_rank = if a.kind == Some(preferred_kind) {
                 0usize
             } else {
                 1usize
-            }
+            };
+            let arch_rank = match (arch, a.arch) {
+                (Some(wanted), Some(found)) if wanted == found => 0usize,
+                (_, None) => 1usize,
+                _ => 2usize,
+            };
+            (kind_rank, arch_rank)
         });
 
         matching
@@ -173,6 +257,11 @@ impl ReleaseInfo {
 
 /// Detects the current running build format on this machine.
 pub fn detect_build_kind() -> BuildKind {
+    #[cfg(windows)]
+    if is_msix_packaged() {
+        return BuildKind::WindowsMsix;
+    }
+
     let exe_path = env::current_exe().ok();
     let appimage_env = env::var("APPIMAGE").ok();
     detect_build_kind_with(
@@ -180,6 +269,22 @@ pub fn detect_build_kind() -> BuildKind {
         exe_path.as_deref(),
         appimage_env.as_deref(),
     )
+}
+
+#[cfg(windows)]
+fn is_msix_packaged() -> bool {
+    unsafe extern "system" {
+        fn GetCurrentPackageFullName(
+            package_full_name_length: *mut u32,
+            package_full_name: *mut u16,
+        ) -> i32;
+    }
+    const ERROR_SUCCESS: i32 = 0;
+    const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
+
+    let mut len: u32 = 0;
+    let rc = unsafe { GetCurrentPackageFullName(&mut len, ptr::null_mut()) };
+    rc == ERROR_INSUFFICIENT_BUFFER || rc == ERROR_SUCCESS
 }
 
 /// Pure build-kind detector for a given OS, executable path, and `APPIMAGE` environment value.
@@ -190,11 +295,16 @@ pub fn detect_build_kind_with(
 ) -> BuildKind {
     match os {
         "windows" => {
-            if let Some(exe) = exe_path
-                && let Some(dir) = exe.parent()
-                && has_inno_setup_uninstaller(dir)
-            {
-                return BuildKind::WindowsInstaller;
+            if let Some(exe) = exe_path {
+                let lower = exe.to_string_lossy().to_ascii_lowercase();
+                if lower.contains("\\windowsapps\\") || lower.contains("/windowsapps/") {
+                    return BuildKind::WindowsMsix;
+                }
+                if let Some(dir) = exe.parent()
+                    && has_inno_setup_uninstaller(dir)
+                {
+                    return BuildKind::WindowsInstaller;
+                }
             }
             BuildKind::WindowsPortable
         }
@@ -250,11 +360,32 @@ pub fn classify_asset(name: &str) -> Option<BuildKind> {
     if lower.ends_with(".deb") {
         return Some(BuildKind::LinuxDeb);
     }
+    if lower.ends_with(".msix") || lower.ends_with(".msixbundle") {
+        return Some(BuildKind::WindowsMsix);
+    }
     if lower.ends_with(".exe") || lower.ends_with(".msi") {
         return Some(BuildKind::WindowsInstaller);
     }
     if lower.ends_with(".zip") && (lower.contains("windows") || lower.contains("win")) {
         return Some(BuildKind::WindowsPortable);
+    }
+    None
+}
+
+/// Detects the target CPU architecture embedded in a release asset filename, if any.
+pub fn detect_asset_arch(name: &str) -> Option<TargetArch> {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.contains("aarch64") || lower.contains("arm64") {
+        return Some(TargetArch::Aarch64);
+    }
+    if lower.contains("x86_64") || lower.contains("x86-64") || lower.contains("amd64") {
+        return Some(TargetArch::X86_64);
+    }
+    if lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| tok == "x64")
+    {
+        return Some(TargetArch::X86_64);
     }
     None
 }
@@ -412,11 +543,13 @@ pub fn parse_github_release(json_str: &str) -> Result<ReleaseInfo, String> {
             }
             let size = item.get("size").and_then(Value::as_u64).unwrap_or(0);
             let kind = classify_asset(asset_name);
+            let arch = detect_asset_arch(asset_name);
             assets.push(ReleaseAsset {
                 name: asset_name.to_string(),
                 download_url: download_url.to_string(),
                 size,
                 kind,
+                arch,
             });
         }
     }
@@ -649,7 +782,11 @@ mod tests {
         // SHA256SUMS.txt and CircuitSimulator-Public.cer must be excluded.
         assert_eq!(info.assets.len(), 5);
 
-        let win_installer_first = info.assets_for_os("windows", BuildKind::WindowsInstaller);
+        let win_installer_first = info.assets_for_platform(
+            "windows",
+            Some(TargetArch::X86_64),
+            BuildKind::WindowsInstaller,
+        );
         assert_eq!(win_installer_first.len(), 2);
         assert_eq!(win_installer_first[0].name, "CircuitSimulator-setup.exe");
         assert_eq!(
@@ -657,7 +794,11 @@ mod tests {
             "CircuitSimulator-windows-x86_64.zip"
         );
 
-        let win_portable_first = info.assets_for_os("windows", BuildKind::WindowsPortable);
+        let win_portable_first = info.assets_for_platform(
+            "windows",
+            Some(TargetArch::X86_64),
+            BuildKind::WindowsPortable,
+        );
         assert_eq!(win_portable_first.len(), 2);
         assert_eq!(
             win_portable_first[0].name,
@@ -665,14 +806,113 @@ mod tests {
         );
         assert_eq!(win_portable_first[1].name, "CircuitSimulator-setup.exe");
 
-        let linux_deb_first = info.assets_for_os("linux", BuildKind::LinuxDeb);
+        let linux_deb_first =
+            info.assets_for_platform("linux", Some(TargetArch::X86_64), BuildKind::LinuxDeb);
         assert_eq!(linux_deb_first.len(), 2);
         assert_eq!(linux_deb_first[0].name, "circuitsimulator_0.1.6_amd64.deb");
         assert_eq!(linux_deb_first[1].name, "CircuitSimulator-x86_64.AppImage");
 
-        let macos_assets = info.assets_for_os("macos", BuildKind::MacOsDmg);
+        let macos_assets =
+            info.assets_for_platform("macos", Some(TargetArch::Aarch64), BuildKind::MacOsDmg);
         assert_eq!(macos_assets.len(), 1);
         assert_eq!(macos_assets[0].name, "CircuitSimulator-macos.dmg");
+    }
+
+    #[test]
+    fn parse_release_filters_assets_by_architecture() {
+        const MULTI_ARCH_JSON: &str = r###"{
+            "tag_name": "0.2.0",
+            "name": "Circuit Simulator 0.2.0",
+            "body": "Added ARM64 support",
+            "html_url": "https://github.com/velitasali/CircuitSimulator/releases/tag/0.2.0",
+            "published_at": "2026-12-14T10:00:00Z",
+            "prerelease": false,
+            "assets": [
+                {
+                    "name": "CircuitSimulator-x86_64.AppImage",
+                    "browser_download_url": "https://example.test/CircuitSimulator-x86_64.AppImage",
+                    "size": 45000000
+                },
+                {
+                    "name": "CircuitSimulator-aarch64.AppImage",
+                    "browser_download_url": "https://example.test/CircuitSimulator-aarch64.AppImage",
+                    "size": 44000000
+                },
+                {
+                    "name": "circuitsimulator_0.2.0_amd64.deb",
+                    "browser_download_url": "https://example.test/circuitsimulator_0.2.0_amd64.deb",
+                    "size": 31000000
+                },
+                {
+                    "name": "circuitsimulator_0.2.0_arm64.deb",
+                    "browser_download_url": "https://example.test/circuitsimulator_0.2.0_arm64.deb",
+                    "size": 30000000
+                },
+                {
+                    "name": "CircuitSimulator-setup-x64.exe",
+                    "browser_download_url": "https://example.test/CircuitSimulator-setup-x64.exe",
+                    "size": 26000000
+                },
+                {
+                    "name": "CircuitSimulator-setup-arm64.exe",
+                    "browser_download_url": "https://example.test/CircuitSimulator-setup-arm64.exe",
+                    "size": 25000000
+                },
+                {
+                    "name": "CircuitSimulator-windows-x86_64.zip",
+                    "browser_download_url": "https://example.test/CircuitSimulator-windows-x86_64.zip",
+                    "size": 36000000
+                },
+                {
+                    "name": "CircuitSimulator-windows-arm64.zip",
+                    "browser_download_url": "https://example.test/CircuitSimulator-windows-arm64.zip",
+                    "size": 35000000
+                },
+                {
+                    "name": "CircuitSimulator-macos-arm64.dmg",
+                    "browser_download_url": "https://example.test/CircuitSimulator-macos-arm64.dmg",
+                    "size": 39000000
+                }
+            ]
+        }"###;
+
+        let info = parse_github_release(MULTI_ARCH_JSON).expect("parse multi-arch release");
+        assert_eq!(info.assets.len(), 9);
+
+        let win_arm64 = info.assets_for_platform(
+            "windows",
+            Some(TargetArch::Aarch64),
+            BuildKind::WindowsInstaller,
+        );
+        assert_eq!(win_arm64.len(), 2);
+        assert_eq!(win_arm64[0].name, "CircuitSimulator-setup-arm64.exe");
+        assert_eq!(win_arm64[1].name, "CircuitSimulator-windows-arm64.zip");
+
+        let win_x64 = info.assets_for_platform(
+            "windows",
+            Some(TargetArch::X86_64),
+            BuildKind::WindowsPortable,
+        );
+        assert_eq!(win_x64.len(), 2);
+        assert_eq!(win_x64[0].name, "CircuitSimulator-windows-x86_64.zip");
+        assert_eq!(win_x64[1].name, "CircuitSimulator-setup-x64.exe");
+
+        let linux_arm64 =
+            info.assets_for_platform("linux", Some(TargetArch::Aarch64), BuildKind::LinuxAppImage);
+        assert_eq!(linux_arm64.len(), 2);
+        assert_eq!(linux_arm64[0].name, "CircuitSimulator-aarch64.AppImage");
+        assert_eq!(linux_arm64[1].name, "circuitsimulator_0.2.0_arm64.deb");
+
+        let linux_x64 =
+            info.assets_for_platform("linux", Some(TargetArch::X86_64), BuildKind::LinuxDeb);
+        assert_eq!(linux_x64.len(), 2);
+        assert_eq!(linux_x64[0].name, "circuitsimulator_0.2.0_amd64.deb");
+        assert_eq!(linux_x64[1].name, "CircuitSimulator-x86_64.AppImage");
+
+        let macos_arm64 =
+            info.assets_for_platform("macos", Some(TargetArch::Aarch64), BuildKind::MacOsDmg);
+        assert_eq!(macos_arm64.len(), 1);
+        assert_eq!(macos_arm64[0].name, "CircuitSimulator-macos-arm64.dmg");
     }
 
     #[test]
@@ -721,6 +961,28 @@ mod tests {
                 None
             ),
             BuildKind::LinuxDeb
+        );
+
+        // Windows under WindowsApps -> WindowsMsix
+        assert_eq!(
+            detect_build_kind_with(
+                "windows",
+                Some(Path::new(
+                    r"C:\Program Files\WindowsApps\VeliTasali.CircuitSimulator_0.1.15.0_x64__abc\circuitsimulator.exe"
+                )),
+                None
+            ),
+            BuildKind::WindowsMsix
+        );
+        assert!(BuildKind::WindowsMsix.is_store_managed());
+        assert!(!BuildKind::WindowsInstaller.is_store_managed());
+        assert_eq!(
+            classify_asset("CircuitSimulator-x64.msix"),
+            Some(BuildKind::WindowsMsix)
+        );
+        assert_eq!(
+            classify_asset("CircuitSimulator.msixbundle"),
+            Some(BuildKind::WindowsMsix)
         );
 
         // macOS -> MacOsDmg

@@ -112,7 +112,7 @@ export QT_VERSION_MAJOR=6
 export QML_SOURCES_PATHS="$ROOT/qml"
 export NO_STRIP=true
 export APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-1}"
-export ARCH="${ARCH:-x86_64}"
+export ARCH="${ARCH:-$(uname -m)}"
 
 write_fallback_layout() {
     mkdir -p "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
@@ -190,7 +190,10 @@ if command -v dpkg-deb >/dev/null 2>&1; then
     elif command -v dpkg-architecture >/dev/null 2>&1; then
         DEB_ARCH="$(dpkg-architecture -qDEB_HOST_ARCH)"
     else
-        DEB_ARCH="amd64"
+        case "$ARCH" in
+            aarch64|arm64) DEB_ARCH="arm64" ;;
+            *) DEB_ARCH="amd64" ;;
+        esac
     fi
 
     mkdir -p \

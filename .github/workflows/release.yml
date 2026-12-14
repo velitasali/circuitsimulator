@@ -27,15 +27,42 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Ubuntu
+          - name: Ubuntu-x64
             os: ubuntu-24.04
+            arch: x64
+            linux-arch: x86_64
+            qt-host: linux
             qt-arch: linux_gcc_64
-          - name: Windows
+            rust-toolchain: stable
+          - name: Ubuntu-arm64
+            os: ubuntu-24.04-arm
+            arch: arm64
+            linux-arch: aarch64
+            qt-host: linux_arm64
+            qt-arch: linux_gcc_arm64
+            rust-toolchain: stable
+          - name: Windows-x64
             os: windows-latest
+            arch: x64
+            win-toolchain: mingw
+            win-zip-arch: x86_64
+            qt-host: windows
             qt-arch: win64_mingw
-          - name: macOS
+            rust-toolchain: stable-x86_64-pc-windows-gnu
+          - name: Windows-arm64
+            os: windows-11-arm
+            arch: arm64
+            win-toolchain: msvc
+            win-zip-arch: arm64
+            qt-host: windows_arm64
+            qt-arch: win64_msvc2022_arm64
+            rust-toolchain: stable-aarch64-pc-windows-msvc
+          - name: macOS-arm64
             os: macos-latest
+            arch: arm64
+            qt-host: mac
             qt-arch: clang_64
+            rust-toolchain: stable
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -60,7 +87,7 @@ jobs:
           }
 
       - name: Install MinGW
-        if: runner.os == 'Windows'
+        if: matrix.win-toolchain == 'mingw'
         id: msys2
         uses: msys2/setup-msys2@v2
         with:
@@ -73,7 +100,7 @@ jobs:
           path-type: inherit
 
       - name: Select the MinGW compilers
-        if: runner.os == 'Windows'
+        if: matrix.win-toolchain == 'mingw'
         shell: pwsh
         run: |
           "CC=gcc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -85,18 +112,28 @@ jobs:
             "VK_ICD_FILENAMES=$lvpJson" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           }
 
+      - name: Setup MSVC ARM64 environment
+        if: matrix.win-toolchain == 'msvc'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ runner.os == 'Windows' && 'stable-x86_64-pc-windows-gnu' || 'stable' }}
+          toolchain: ${{ matrix.rust-toolchain }}
 
-      - name: Confirm the Windows GNU host
+      - name: Confirm the Windows host toolchain
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $info = rustc -vV | Out-String
           Write-Host $info
-          if ($info -notmatch "host: x86_64-pc-windows-gnu") { exit 1 }
+          $expected = if ("${{ matrix.win-toolchain }}" -eq "msvc") { "host: aarch64-pc-windows-msvc" } else { "host: x86_64-pc-windows-gnu" }
+          if ($info -notmatch [regex]::Escape($expected)) {
+            Write-Error "Expected $expected"
+            exit 1
+          }
 
       - name: Install Linux packages
         if: runner.os == 'Linux'
@@ -109,6 +146,7 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.10.3"
+          host: ${{ matrix.qt-host }}
           arch: ${{ matrix.qt-arch }}
           modules: qtshadertools
           cache: true
@@ -133,7 +171,7 @@ jobs:
           "
 
       - name: Prefer the MinGW runtime
-        if: runner.os == 'Windows'
+        if: matrix.win-toolchain == 'mingw'
         shell: pwsh
         run: |
           $msysRoot = "${{ steps.msys2.outputs.msys2-location }}"
@@ -151,6 +189,8 @@ jobs:
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
 
       - name: Build release binary
         run: cargo build --release -p cs-app
@@ -161,20 +201,24 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           mkdir -p "$HOME/.local/bin" release-assets
-          curl -fL "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage" -o "$HOME/.local/bin/linuxdeploy"
-          curl -fL "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage" -o "$HOME/.local/bin/linuxdeploy-plugin-qt"
-          curl -fL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o "$HOME/.local/bin/appimagetool"
+          curl -fL "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${{ matrix.linux-arch }}.AppImage" -o "$HOME/.local/bin/linuxdeploy"
+          curl -fL "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-${{ matrix.linux-arch }}.AppImage" -o "$HOME/.local/bin/linuxdeploy-plugin-qt"
+          curl -fL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.linux-arch }}.AppImage" -o "$HOME/.local/bin/appimagetool"
           chmod +x "$HOME/.local/bin/linuxdeploy" "$HOME/.local/bin/linuxdeploy-plugin-qt" "$HOME/.local/bin/appimagetool" scripts/linux/package.sh
           export PATH="$HOME/.local/bin:$PATH"
-          sh ./scripts/linux/package.sh release
-          cp dist/linux/CircuitSimulator-x86_64.AppImage release-assets/CircuitSimulator-x86_64.AppImage
+          ARCH="${{ matrix.linux-arch }}" sh ./scripts/linux/package.sh release
+          cp "dist/linux/CircuitSimulator-${{ matrix.linux-arch }}.AppImage" "release-assets/CircuitSimulator-${{ matrix.linux-arch }}.AppImage"
           cp dist/linux/circuitsimulator_*.deb release-assets/
 
-      - name: Package Windows Installer & Portable Archive
+      - name: Package Windows Installer, MSIX & Portable Archive
         if: runner.os == 'Windows'
         env:
           PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
           PFX_PASS: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+          MSIX_PACKAGE_NAME: ${{ vars.MSIX_PACKAGE_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+          MSIX_DISPLAY_NAME: ${{ vars.MSIX_DISPLAY_NAME }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
@@ -188,15 +232,20 @@ jobs:
             Write-Host "No signing secrets provided; proceeding unsigned."
           }
           try {
-            & ./scripts/windows/package.ps1 -Configuration release -BuildInstaller @signArgs
+            & ./scripts/windows/package.ps1 -Configuration release -Arch ${{ matrix.arch }} -BuildInstaller -BuildMsix -MsixStore @signArgs
           }
           finally {
             if (Test-Path $pfxPath) { Remove-Item -Force $pfxPath }
           }
-          Copy-Item dist/CircuitSimulator-setup.exe release-assets/CircuitSimulator-setup.exe
-          Compress-Archive -Path "dist/windows/*" -DestinationPath "release-assets/CircuitSimulator-windows-x86_64.zip" -Force
-          if (Test-Path "resources/CircuitSimulator-Public.cer") {
+          Copy-Item "dist/CircuitSimulator-setup-${{ matrix.arch }}.exe" "release-assets/CircuitSimulator-setup-${{ matrix.arch }}.exe"
+          Compress-Archive -Path "dist/windows/*" -DestinationPath "release-assets/CircuitSimulator-windows-${{ matrix.win-zip-arch }}.zip" -Force
+          if ("${{ matrix.arch }}" -eq "x64" -and (Test-Path "resources/CircuitSimulator-Public.cer")) {
             Copy-Item "resources/CircuitSimulator-Public.cer" release-assets/CircuitSimulator-Public.cer
+          }
+          $storeMsix = "dist/CircuitSimulator-store-${{ matrix.arch }}.msix"
+          if (Test-Path $storeMsix) {
+            New-Item -ItemType Directory -Force -Path msix-store-assets | Out-Null
+            Copy-Item $storeMsix "msix-store-assets/CircuitSimulator-store-${{ matrix.arch }}.msix"
           }
 
       - name: Package macOS Disk Image
@@ -205,13 +254,57 @@ jobs:
           mkdir -p release-assets
           ./scripts/macos/bundle.sh release
           ./scripts/macos/package.sh "target/release/Circuit Simulator.app"
-          cp "target/release/Circuit Simulator.dmg" release-assets/CircuitSimulator-macos.dmg
+          cp "target/release/Circuit Simulator.dmg" release-assets/CircuitSimulator-macos-arm64.dmg
 
       - name: Upload release assets
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.name }}
           path: release-assets/*
+          if-no-files-found: error
+
+      - name: Upload Microsoft Store MSIX
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: msix-store-Windows-${{ matrix.arch }}
+          path: msix-store-assets/*
+          if-no-files-found: error
+
+  bundle-msix:
+    name: Bundle Microsoft Store MSIX
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - name: Download Windows Store MSIX packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: msix-store-Windows-*
+          path: msix-bundle-input
+          merge-multiple: true
+
+      - name: Create combined MSIX bundle
+        shell: pwsh
+        run: |
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $makeAppx = Get-ChildItem -Path $kits -Recurse -Filter "makeappx.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*\x64\*" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $makeAppx) {
+            throw "makeappx.exe was not found in the Windows SDK."
+          }
+          New-Item -ItemType Directory -Force -Path msix-store-bundle | Out-Null
+          & $makeAppx bundle /o /d msix-bundle-input /p "msix-store-bundle\CircuitSimulator-store.msixbundle"
+          if ($LASTEXITCODE -ne 0) {
+            throw "makeappx bundle failed with exit code $LASTEXITCODE"
+          }
+
+      - name: Upload combined Microsoft Store MSIX bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: msix-store-bundle
+          path: msix-store-bundle/CircuitSimulator-store.msixbundle
           if-no-files-found: error
 
   publish:
@@ -228,6 +321,7 @@ jobs:
       - name: Download all release assets
         uses: actions/download-artifact@v4
         with:
+          pattern: release-*
           path: release-assets
           merge-multiple: true
 

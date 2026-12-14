@@ -95,18 +95,18 @@ cargo run -p cs-app --release
 
 ### Linux AppImage & Debian Package
 
-To build a standalone Linux AppImage and `.deb` package (requires `linuxdeploy` / `linuxdeploy-plugin-qt` / `appimagetool` on `PATH` for the AppImage, and `dpkg-deb` for the `.deb`):
+To build a standalone Linux AppImage and `.deb` package on x86_64 or ARM64 (requires `linuxdeploy` / `linuxdeploy-plugin-qt` / `appimagetool` on `PATH` for the AppImage, and `dpkg-deb` for the `.deb`):
 
 ```sh
 cargo build -p cs-app --release
 QT_ROOT="$HOME/Qt/6.10.3/gcc_64" ./scripts/linux/package.sh release
 ```
 
-Outputs are written to `dist/linux/`.
+Outputs are written to `dist/linux/` (`CircuitSimulator-x86_64.AppImage` / `CircuitSimulator-aarch64.AppImage` and `circuitsimulator_<version>_amd64.deb` / `arm64.deb`).
 
 ### macOS Application Bundle
 
-To build a standalone macOS `.app` bundle:
+To build a standalone macOS `.app` bundle (Apple Silicon ARM64):
 
 ```sh
 ./scripts/macos/bundle.sh release
@@ -114,16 +114,29 @@ To build a standalone macOS `.app` bundle:
 
 The output bundle will be generated at `target/release/Circuit Simulator.app`.
 
-### Windows Installer & Bundle
+### Windows Installer, MSIX & Bundle
 
-To build a standalone Windows staging directory and Inno Setup installer:
+To build a standalone Windows staging directory and Inno Setup installer (architecture `x64` or `arm64` is auto-detected from the built executable, or can be set explicitly via `-Arch x64|arm64`):
 
 ```powershell
 # Build and package with Inno Setup (requires Qt 6 and Inno Setup 6)
 pwsh scripts/windows/package.ps1 -Configuration release -BuildInstaller
 ```
 
-The installer executable will be generated at `dist/CircuitSimulator-setup.exe`.
+The installer executable will be generated at `dist/CircuitSimulator-setup-x64.exe` or `dist/CircuitSimulator-setup-arm64.exe`.
+
+To build an MSIX package (requires Windows 10/11 SDK with `makeappx.exe` and `makepri.exe`):
+
+```powershell
+# Build an unsigned MSIX for Microsoft Store (Partner Center) submission
+pwsh scripts/windows/package.ps1 -Configuration release -MsixStore
+
+# Or build a signed MSIX for local sideload testing
+pwsh scripts/windows/package.ps1 -Configuration release -BuildMsix `
+  -CertPath path\to\cert.pfx -CertPassword "<password>"
+```
+
+Outputs are written to `dist/CircuitSimulator-store-<arch>.msix` (Store) or `dist/CircuitSimulator-<arch>.msix` (sideload), where `<arch>` is `x64` or `arm64`. Release CI also combines both Store MSIX packages into `CircuitSimulator-store.msixbundle`. The Store identity defaults to Partner Center's assigned values (`VeliTasal.CircuitSimulator` / `CN=9B236237-082F-4DD3-A002-F2A1986EB871`) and can be overridden via `-MsixPackageName`, `-MsixPublisher`, `-MsixPublisherDisplayName`, `-MsixDisplayName`, or the corresponding `MSIX_*` environment variables.
 
 ### Running Tests
 

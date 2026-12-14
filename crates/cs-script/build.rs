@@ -72,6 +72,7 @@ fn main() {
     let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if env == "msvc" {
         build.define("_CRT_SECURE_NO_WARNINGS", None);
+        build.flag_if_supported("/EHsc");
     }
     match arch.as_str() {
         "aarch64" => {

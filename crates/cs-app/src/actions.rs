@@ -154,7 +154,6 @@ pub const ACTIONS: &[ActionDef] = &[
     act("view.sidePanel", "Toggle Side Panel", "Ctrl+B", UiIcon::DockToLeft),
     act("view.editorPanel", "Toggle Editor Panel", "", UiIcon::Code),
     act("view.toggleActivePanel", "Toggle Active Panel", "Ctrl+J", UiIcon::DockToLeft),
-    act("view.libManager", "Library Manager", "", UiIcon::LocalLibrary),
     act("sim.power", "Start / Stop Simulation", "F8", UiIcon::PowerSettingsNew),
     act("sim.pause", "Pause / Resume Simulation", "F9", UiIcon::Pause),
     act("circ.step", "Step Simulation", "", UiIcon::SkipNext),

@@ -99,7 +99,6 @@ define_ui_icons! {
     Link => "link",
     LinkOff => "link_off",
     List => "list",
-    LocalLibrary => "local_library",
     Memory => "memory",
     Menu => "menu",
     Monitoring => "monitoring",

@@ -127,8 +127,6 @@ pub struct AppSettings {
     #[serde(default)]
     pub compiler_custom_boards: BTreeMap<String, String>,
     #[serde(default)]
-    pub installed_components: BTreeMap<String, i64>,
-    #[serde(default)]
     pub project_sessions: BTreeMap<String, crate::project::ProjectSession>,
     #[serde(default)]
     pub shortcuts: BTreeMap<String, String>,
@@ -184,7 +182,6 @@ impl Default for AppSettings {
             compiler_incl_paths: BTreeMap::new(),
             compiler_boards: BTreeMap::new(),
             compiler_custom_boards: BTreeMap::new(),
-            installed_components: BTreeMap::new(),
             project_sessions: BTreeMap::new(),
             shortcuts: BTreeMap::new(),
             overlay_layout: OverlayLayoutConfig::default(),

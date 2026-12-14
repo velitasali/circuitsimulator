@@ -13,7 +13,6 @@ mod file_browser;
 mod file_watcher;
 mod image_frame;
 mod info_widget;
-mod installer;
 mod logs;
 mod macos_host;
 mod mcu_monitor;
@@ -49,7 +48,6 @@ use cs_engine::headless::{self, Cli, OpenKind};
 use editor_panel::EditorPanel;
 use file_browser::FileBrowser;
 use info_widget::InfoWidget;
-use installer::Installer;
 use logs::{CompilerLog, SimulatorLog};
 use mcu_monitor::McuMonitor;
 use memory_table::MemoryTable;
@@ -198,7 +196,6 @@ fn gui_main() {
         .register::<MemoryTable>()
         .register::<SerialMonitor>()
         .register::<SerialTerminal>()
-        .register::<Installer>()
         .register::<Updater>()
         .register::<AppMenuBar>()
         .register::<TabSwitcher>()

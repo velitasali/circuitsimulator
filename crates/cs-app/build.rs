@@ -564,7 +564,6 @@ fn compile_resources() {
         "AppListPopup.qml",
         "OverloadPanel.qml",
         "CanvasOverflowPanel.qml",
-        "installer.qml",
         "UpdateDialog.qml",
         "StarPromptCard.qml",
         "RepaintDebugOverlay.qml",

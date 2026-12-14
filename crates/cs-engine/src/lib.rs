@@ -28,7 +28,6 @@ pub mod examples;
 pub mod headless;
 pub mod highlighter;
 pub mod i18n;
-pub mod installer;
 pub mod instruments;
 pub mod library;
 pub mod logging;

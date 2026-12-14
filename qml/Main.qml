@@ -520,25 +520,6 @@ ApplicationWindow {
     }
 
     OwnedWindow {
-        id: installerWin
-        title: I18n.tr("Library Manager")
-        maximizable: false
-        width: 600
-        height: 520
-        contentMinWidth: 480
-        contentMinHeight: 360
-        panelSource: "installer.qml"
-        openRequested: App.installerVisible
-
-        onClosing: (close) => {
-            if (!win.isQuitting) {
-                close.accepted = false
-                App.installerVisible = false
-            }
-        }
-    }
-
-    OwnedWindow {
         id: updateWin
         title: I18n.tr("Software Update")
         maximizable: false
@@ -567,7 +548,6 @@ ApplicationWindow {
         function onRequestShowAbout() { aboutWin.bringToFront() }
         function onRequestShowSettings() { settingsWin.bringToFront() }
         function onRequestShowCircuitSettings() { circSettingsWin.bringToFront() }
-        function onRequestShowInstaller() { installerWin.bringToFront() }
         function onRequestShowOsc() { oscWin.bringToFront() }
         function onRequestShowLa() { laWin.bringToFront() }
         function onRequestShowMcu() { mcuWin.bringToFront() }
@@ -602,12 +582,6 @@ ApplicationWindow {
         function onColorSchemeChanged() {
             App.reloadTheme()
         }
-    }
-
-    Connections {
-        target: Installer
-        function onPackageInstalled(name: string): void { ComponentList.reloadComponents() }
-        function onPackageUninstalled(name: string): void { ComponentList.reloadComponents() }
     }
 
     Connections {
@@ -769,9 +743,6 @@ ApplicationWindow {
                 CircuitPanel.togglePanel("editor")
             } else if (id === "view.toggleActivePanel") {
                 CircuitPanel.toggleActiveOverlay()
-            } else if (id === "view.libManager") {
-                App.showInstaller()
-
             } else if (id === "view.cmdPalette") {
                 win.openCommandPalette()
             } else if (id === "view.jumpRef") {

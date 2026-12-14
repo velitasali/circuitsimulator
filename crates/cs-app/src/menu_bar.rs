@@ -598,15 +598,6 @@ fn build_menus(
                     false,
                     c,
                 ),
-                sep(),
-                item(
-                    "view.libManager",
-                    &t("Library Manager"),
-                    true,
-                    false,
-                    false,
-                    c,
-                ),
             ],
         },
         MenuNode {

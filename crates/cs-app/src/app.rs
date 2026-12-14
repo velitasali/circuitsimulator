@@ -23,7 +23,6 @@ pub struct App {
     terminal_visible: bool,
     settings_visible: bool,
     circuit_settings_visible: bool,
-    installer_visible: bool,
     font_family: String,
     font_mono_family: String,
     font_size: i32,
@@ -58,7 +57,6 @@ impl Default for App {
             terminal_visible: false,
             settings_visible: false,
             circuit_settings_visible: false,
-            installer_visible: false,
             font_family: s.font_name.clone(),
             font_mono_family: s.editor_font_family.clone(),
             font_size: 13,
@@ -157,12 +155,6 @@ impl App {
         Write = set_circuit_settings_visible,
         Notify = circuit_settings_visible_changed
     );
-    qproperty!(
-        "installerVisible",
-        Read = installer_visible,
-        Write = set_installer_visible,
-        Notify = installer_visible_changed
-    );
     qproperty!("i18nTick", Read = i18n_tick, Notify = i18n_tick_changed);
     qproperty!("fontFamily", Read = font_family, Notify = font_changed);
     qproperty!(
@@ -216,8 +208,6 @@ impl App {
     #[qsignal]
     fn circuit_settings_visible_changed(&mut self);
     #[qsignal]
-    fn installer_visible_changed(&mut self);
-    #[qsignal]
     fn request_show_about(&mut self);
     #[qsignal]
     fn request_show_osc(&mut self);
@@ -233,8 +223,6 @@ impl App {
     fn request_show_settings(&mut self);
     #[qsignal]
     fn request_show_circuit_settings(&mut self);
-    #[qsignal]
-    fn request_show_installer(&mut self);
     #[qsignal]
     fn i18n_tick_changed(&mut self);
     #[qsignal]
@@ -324,10 +312,6 @@ impl App {
 
     fn circuit_settings_visible(&self) -> bool {
         self.circuit_settings_visible
-    }
-
-    fn installer_visible(&self) -> bool {
-        self.installer_visible
     }
 
     fn font_family(&self) -> String {
@@ -499,19 +483,6 @@ impl App {
         }
     }
 
-    fn set_installer_visible(&mut self, visible: bool) {
-        if visible {
-            if !self.installer_visible {
-                self.installer_visible = true;
-                self.installer_visible_changed();
-            }
-            self.request_show_installer();
-        } else if self.installer_visible {
-            self.installer_visible = false;
-            self.installer_visible_changed();
-        }
-    }
-
     #[qslot]
     fn show_about(&mut self) {
         self.set_about_visible(true);
@@ -550,11 +521,6 @@ impl App {
     #[qslot]
     fn show_circuit_settings(&mut self) {
         self.set_circuit_settings_visible(true);
-    }
-
-    #[qslot]
-    fn show_installer(&mut self) {
-        self.set_installer_visible(true);
     }
 
     #[qslot]

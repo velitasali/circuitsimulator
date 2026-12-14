@@ -4,6 +4,7 @@
 //! `cs-engine` and its graphics/simulation dependencies dozens of separate times.
 
 mod board_subcircuits;
+mod bundled_components;
 mod catalog_components;
 mod component_defaults_and_props_parity;
 mod component_prop_info;
@@ -17,7 +18,6 @@ mod digital_ics;
 mod displays_parity;
 mod electromechanical_physics;
 mod gdb_rsp;
-mod installer_parity;
 mod linking_and_exposed;
 mod load_sim1;
 mod local_subcircuits;

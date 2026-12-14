@@ -38,9 +38,7 @@
 #define ANGELSCRIPT_H
 
 #include <stddef.h>
-#ifndef _MSC_VER
 #include <stdint.h>
-#endif
 
 #ifdef AS_USE_NAMESPACE
 #define BEGIN_AS_NAMESPACE namespace AngelScript {

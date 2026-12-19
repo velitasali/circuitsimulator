@@ -435,15 +435,50 @@ Item {
                     ToolTip.delay: 600
                     ToolTip.text: stepper.readoutToolTip
                     onDoubleClicked: stepper.resetRequested()
+
+                    property real wheelAccumY: 0
+                    Timer {
+                        id: readoutWheelTimer
+                        interval: 180
+                        onTriggered: readoutMouse.wheelAccumY = 0
+                    }
+
                     onWheel: (wheel) => {
-                        var dy = wheel.angleDelta ? wheel.angleDelta.y : 0
-                        if ( dy > 0 && stepper.canIncrement ) {
-                            stepper.stepped( 1 )
-                            wheel.accepted = true
-                        } else if ( dy < 0 && stepper.canDecrement ) {
-                            stepper.stepped( -1 )
-                            wheel.accepted = true
+                        var hasZoomMod = ( wheel.modifiers & ( Qt.ControlModifier | Qt.MetaModifier ) ) !== 0
+                        if ( !hasZoomMod ) {
+                            wheel.accepted = false
+                            return
                         }
+                        wheel.accepted = true
+
+                        var dy = 0
+                        var isTrackpad = false
+                        if ( wheel.pixelDelta && wheel.pixelDelta.y !== 0 ) {
+                            isTrackpad = true
+                            dy = wheel.pixelDelta.y
+                        } else if ( wheel.angleDelta && wheel.angleDelta.y !== 0 ) {
+                            dy = wheel.angleDelta.y / 120.0
+                        }
+                        if ( dy === 0 )
+                            return
+
+                        if ( ( readoutMouse.wheelAccumY > 0 && dy < 0 )
+                                || ( readoutMouse.wheelAccumY < 0 && dy > 0 ) ) {
+                            readoutMouse.wheelAccumY = 0
+                        }
+                        readoutMouse.wheelAccumY += dy
+
+                        var thresh = isTrackpad ? 20.0 : 1.0
+                        if ( readoutMouse.wheelAccumY >= thresh ) {
+                            if ( stepper.canIncrement )
+                                stepper.stepped( 1 )
+                            readoutMouse.wheelAccumY = 0
+                        } else if ( readoutMouse.wheelAccumY <= -thresh ) {
+                            if ( stepper.canDecrement )
+                                stepper.stepped( -1 )
+                            readoutMouse.wheelAccumY = 0
+                        }
+                        readoutWheelTimer.restart()
                     }
                 }
             }
@@ -1567,6 +1602,13 @@ Item {
                                             acceptedButtons: Qt.LeftButton
                                             cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
                                             property real lastDragX: 0
+                                            property real wheelAccumY: 0
+
+                                            Timer {
+                                                id: overlayWheelTimer
+                                                interval: 180
+                                                onTriggered: overlayScopeMouse.wheelAccumY = 0
+                                            }
 
                                             onPressed: (mouse) => {
                                                 overlayScopeMouse.lastDragX = mouse.x
@@ -1584,11 +1626,65 @@ Item {
                                             }
                                             onDoubleClicked: scopeCard.resetTimePos()
                                             onWheel: (wheel) => {
+                                                var hasZoomMod = ( wheel.modifiers & ( Qt.ControlModifier | Qt.MetaModifier ) ) !== 0
+                                                var hasShift = ( wheel.modifiers & Qt.ShiftModifier ) !== 0
+
+                                                // 1. Ctrl/Cmd + wheel: zoom Time / Div anchored at cursor
+                                                if ( hasZoomMod ) {
+                                                    wheel.accepted = true
+                                                    var dy = 0
+                                                    var isTrackpad = false
+                                                    if ( wheel.pixelDelta && wheel.pixelDelta.y !== 0 ) {
+                                                        isTrackpad = true
+                                                        dy = wheel.pixelDelta.y
+                                                    } else if ( wheel.angleDelta && wheel.angleDelta.y !== 0 ) {
+                                                        dy = wheel.angleDelta.y / 120.0
+                                                    }
+                                                    if ( dy === 0 )
+                                                        return
+
+                                                    if ( ( overlayScopeMouse.wheelAccumY > 0 && dy < 0 )
+                                                            || ( overlayScopeMouse.wheelAccumY < 0 && dy > 0 ) ) {
+                                                        overlayScopeMouse.wheelAccumY = 0
+                                                    }
+                                                    overlayScopeMouse.wheelAccumY += dy
+
+                                                    var anchor = Math.max( 0.0, Math.min( 1.0, wheel.x / Math.max( width, 1 ) ) )
+                                                    var thresh = isTrackpad ? 20.0 : 1.0
+                                                    if ( overlayScopeMouse.wheelAccumY >= thresh ) {
+                                                        scopeCard.zoomTimeDivAt( -1, anchor )
+                                                        overlayScopeMouse.wheelAccumY = 0
+                                                    } else if ( overlayScopeMouse.wheelAccumY <= -thresh ) {
+                                                        scopeCard.zoomTimeDivAt( 1, anchor )
+                                                        overlayScopeMouse.wheelAccumY = 0
+                                                    }
+                                                    overlayWheelTimer.restart()
+                                                    return
+                                                }
+
+                                                // 2. Shift + wheel or predominantly horizontal scroll: pan Time Pos
                                                 var dx = 0
-                                                if ( wheel.pixelDelta && wheel.pixelDelta.x !== 0 )
-                                                    dx = wheel.pixelDelta.x
-                                                else if ( wheel.angleDelta && wheel.angleDelta.x !== 0 )
-                                                    dx = wheel.angleDelta.x / 120.0 * 25.0
+                                                var pxX = wheel.pixelDelta ? wheel.pixelDelta.x : 0
+                                                var pxY = wheel.pixelDelta ? wheel.pixelDelta.y : 0
+                                                var angX = wheel.angleDelta ? wheel.angleDelta.x : 0
+                                                var angY = wheel.angleDelta ? wheel.angleDelta.y : 0
+
+                                                if ( hasShift ) {
+                                                    if ( pxX !== 0 )
+                                                        dx = pxX
+                                                    else if ( angX !== 0 )
+                                                        dx = angX / 120.0 * 25.0
+                                                    else if ( pxY !== 0 )
+                                                        dx = pxY
+                                                    else if ( angY !== 0 )
+                                                        dx = angY / 120.0 * 25.0
+                                                } else if ( pxX !== 0 || pxY !== 0 ) {
+                                                    if ( Math.abs( pxX ) > Math.abs( pxY ) )
+                                                        dx = pxX
+                                                } else if ( Math.abs( angX ) > Math.abs( angY ) ) {
+                                                    dx = angX / 120.0 * 25.0
+                                                }
+
                                                 if ( dx !== 0 ) {
                                                     var span = ( scopeCard.timeDiv || 1e-3 ) * CircuitCanvas.overlayScopeHDivs( width )
                                                     var dt = ( dx / Math.max( width, 1 ) ) * span
@@ -1596,15 +1692,46 @@ Item {
                                                     scopeCard.timePos = next
                                                     CircuitCanvas.setWireScopeTimePos( scopeCard.scopeId, next )
                                                     wheel.accepted = true
+                                                    return
                                                 }
-                                                var dy = wheel.angleDelta ? wheel.angleDelta.y : 0
-                                                var anchor = Math.max( 0.0, Math.min( 1.0, wheel.x / Math.max( width, 1 ) ) )
-                                                if ( dy > 0 ) {
+
+                                                if ( hasShift ) {
+                                                    wheel.accepted = true
+                                                    return
+                                                }
+
+                                                // 3. Plain vertical scroll: let scopesFlick scroll the oscilloscope list
+                                                wheel.accepted = false
+                                            }
+                                        }
+
+                                        PinchHandler {
+                                            id: overlayScopePinch
+                                            target: null
+                                            property real lastScale: 1
+                                            property real logAccum: 0
+                                            onActiveChanged: {
+                                                overlayScopePinch.lastScale = overlayScopePinch.active ? overlayScopePinch.scale : 1
+                                                overlayScopePinch.logAccum = 0
+                                            }
+                                            onScaleChanged: {
+                                                if ( !overlayScopePinch.active )
+                                                    return
+                                                var factor = overlayScopePinch.scale / overlayScopePinch.lastScale
+                                                overlayScopePinch.lastScale = overlayScopePinch.scale
+                                                if ( !( factor > 0 && isFinite( factor ) ) )
+                                                    return
+                                                overlayScopePinch.logAccum += Math.log( factor )
+                                                var stepLog = Math.log( 10 ) / 12.0
+                                                var cpos = overlayScopePinch.centroid.position
+                                                var anchor = Math.max( 0.0, Math.min( 1.0, cpos.x / Math.max( overlayScopeScreen.width, 1 ) ) )
+                                                while ( overlayScopePinch.logAccum >= stepLog ) {
                                                     scopeCard.zoomTimeDivAt( -1, anchor )
-                                                    wheel.accepted = true
-                                                } else if ( dy < 0 ) {
+                                                    overlayScopePinch.logAccum -= stepLog
+                                                }
+                                                while ( overlayScopePinch.logAccum <= -stepLog ) {
                                                     scopeCard.zoomTimeDivAt( 1, anchor )
-                                                    wheel.accepted = true
+                                                    overlayScopePinch.logAccum += stepLog
                                                 }
                                             }
                                         }
